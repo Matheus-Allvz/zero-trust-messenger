@@ -573,7 +573,7 @@ Os ACs de verificação manual (REQ-016, REQ-017, e os de varredura e de imagem 
 
 ## Rastreabilidade
 
-- **Consome:** `prd.md` (REQ-001 a REQ-018, 137 ACs verbatim), `tdd.md` (§4 a §9 e §13), ADR-001 a ADR-015.
+- **Consome:** `prd.md` (REQ-001 a REQ-018, 137 ACs verbatim), `tdd.md` (§4 a §9 e §13), ADR-001 a ADR-016.
 - **Emite:** T-000 a T-028 acima, cada uma com os REQ/AC que satisfaz. Todo AC `[unit]`/`[e2e]` tem linha em `## Provas`; os `[manual]` ficam nas T-022 a T-024.
 - **Constitution check:** sem constitution no projeto; nada a checar.
-- **Próximo passo:** `/analyze` antes de implementar (C-007); depois `proofs.py` no checkpoint e `/eval` ao final. `**Aprovado**: sim (2026-12-01)`, dado pela pessoa.
+- **Próximo passo:** implementar pela ordem dos lotes; depois `proofs.py` no checkpoint e `/eval` ao final. `**Aprovado**: sim (2026-12-01)`, dado pela pessoa.
