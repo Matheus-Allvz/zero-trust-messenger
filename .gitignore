@@ -33,3 +33,7 @@ Outras Atividades/
 __pycache__/
 .venv/
 .pytest_cache/
+.aracne/*
+!.aracne/spec/
+.mesa-antiga*/
+.aracne.migrando*

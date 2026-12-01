@@ -107,7 +107,7 @@ Pesos de avaliação por etapa (PDF §17, reconstruído — ver questão D1): E1
 - `AC-005.2` `[e2e]` — QUANDO `openssl s_client -connect mensageiro.lab:8443` for executado ENTÃO a saída DEVE mostrar TLS 1.3.
 - `AC-005.3` `[e2e]` — QUANDO `openssl s_client -connect mensageiro.lab:8443` for executado ENTÃO a saída DEVE mostrar cadeia de três níveis.
 - `AC-005.4` `[e2e]` — QUANDO um cliente tentar conectar usando versão de TLS inferior a 1.3 ENTÃO o `proxy` DEVE recusar.
-- `AC-005.5` `[e2e]` — QUANDO uma requisição chegar sem certificado de cliente ENTÃO o `proxy` DEVE recusá-la (HTTP 400; ver questão D2).
+- `AC-005.5` `[e2e]` — QUANDO uma requisição chegar sem certificado de cliente ENTÃO o `proxy` DEVE recusá-la (HTTP 400 do nginx, alerta TLS ou queda da conexão contam como recusa; ADR-008).
 - `AC-005.6` `[e2e]` — QUANDO uma requisição chegar com certificado emitido por outra AC ENTÃO o `proxy` DEVE recusá-la.
 - `AC-005.7` `[e2e]` — QUANDO uma requisição chegar com o certificado de Alice ENTÃO o `proxy` DEVE aceitá-la.
 - `AC-005.8` `[e2e]` — QUANDO o certificado do cliente constar na LCR (raiz ou intermediária) ENTÃO o `proxy` DEVE recusar a conexão.
@@ -202,10 +202,10 @@ Pesos de avaliação por etapa (PDF §17, reconstruído — ver questão D1): E1
 
 **User story:** Como aluno, quero demonstrar cada ataque de rede/identidade e seu bloqueio.
 
-- `AC-013.1` `[e2e]` — QUANDO `mensageiro.py atacar sem-certificado` for executado ENTÃO o proxy DEVE recusar e o comando DEVE imprimir uma linha `[ataque sem-certificado] BLOQUEADO — <motivo>`.
-- `AC-013.2` `[e2e]` — QUANDO `atacar ac-falsa` for executado ENTÃO o proxy DEVE recusar e o comando DEVE imprimir linha `BLOQUEADO`.
+- `AC-013.1` `[e2e]` — QUANDO `mensageiro.py atacar sem-certificado` for executado ENTÃO o proxy DEVE recusar (HTTP 400 do nginx, alerta TLS ou queda da conexão contam como recusa; ADR-008) e o comando DEVE imprimir uma linha `[ataque sem-certificado] BLOQUEADO — <motivo>`.
+- `AC-013.2` `[e2e]` — QUANDO `atacar ac-falsa` for executado ENTÃO o proxy DEVE recusar (HTTP 400 do nginx, alerta TLS ou queda da conexão contam como recusa; ADR-008) e o comando DEVE imprimir linha `BLOQUEADO`.
 - `AC-013.3` `[e2e]` — QUANDO `atacar publicar-como-bruno` for executado ENTÃO o servidor DEVE recusar e o comando DEVE imprimir linha `BLOQUEADO`.
-- `AC-013.4` `[e2e]` — QUANDO `atacar revogado` for executado depois da revogação do certificado de Eva ENTÃO o proxy DEVE recusar pela LCR e o comando DEVE imprimir linha `BLOQUEADO`.
+- `AC-013.4` `[e2e]` — QUANDO `atacar revogado` for executado depois da revogação do certificado de Eva ENTÃO o proxy DEVE recusar pela LCR (HTTP 400 do nginx, alerta TLS ou queda da conexão contam como recusa; ADR-008) e o comando DEVE imprimir linha `BLOQUEADO`.
 
 ### REQ-014 (P0): Ataques de Eva — cenários de mensagem (Etapa 7 — parte 2)
 
@@ -329,29 +329,30 @@ Projeto acadêmico sem telemetria de produto: as métricas são resultados de ex
 
 ## 7. Riscos & questões em aberto
 
-Decisões técnicas que **não** são tomadas neste PRD; vão para o Arquiteto (lista 2.5 e D2, D3, D9 de `docs/visao-geral.md`).
+As decisões técnicas abaixo não são tomadas neste PRD: foram levadas ao Arquiteto (lista 2.5 e D2, D3, D9 de `docs/visao-geral.md`) e agora estão resolvidas nos ADRs e RFCs indicados. Só a D7 (prazo e forma de entrega) segue em aberto.
 
 | Item | Tipo | Dono | Marcador |
 |------|------|------|----------|
-| D1 — Tabelas do PDF (p. 2–3, 15–16, 18) lidas por extração de texto; conferir visualmente pesos, exigências e cenários | Questão | A pessoa (dono) | [PRECISA CLAREZA] — pendente com a pessoa |
-| D2 — "Recusado (HTTP 400)" na E3 vs "conexão recusada" na E7: um 400 após o handshake conta como recusa? | Questão | Professor ou dono (impacta AC-005.5, AC-013.1, AC-013.2, AC-013.4) | [PRECISA CLAREZA] |
-| D3 — "Toda chave privada em disco com senha" vale para a chave do certificado do servidor no volume do proxy? | Questão | Dono ou professor; Arquiteto desenha (impacta AC-007.9) | [PRECISA CLAREZA] |
-| D9 — Registro local de ids recebidos e arquivo de chaves fixadas precisam ser cifrados? | Questão | Dono; Arquiteto desenha (impacta AC-011.6, AC-009.6, AC-012.4) | [PRECISA CLAREZA] |
-| Q-01 — AC em scripts OpenSSL ou em Python `cryptography` (PDF §3) | Decisão técnica | Arquiteto | [PRECISA CLAREZA] |
-| Q-02 — Flask ou FastAPI; qual banco do servidor | Decisão técnica | Arquiteto | [PRECISA CLAREZA] |
-| Q-03 — Onde gerar a chave do servidor (`proxy` ou `ac` + volume) | Decisão técnica | Arquiteto | [PRECISA CLAREZA] |
-| Q-04 — Adaptar a estrutura de pastas sugerida (§5) | Decisão técnica | Arquiteto | [PRECISA CLAREZA] |
-| Q-05 — `testar.sh` ou `testes.py`; uso de pytest | Decisão técnica | Arquiteto | [PRECISA CLAREZA] |
-| Q-06 — Forma de vincular Ed25519 ao certificado; formato exato do pacote e do envelope e serialização canônica do cabeçalho (AAD e assinatura) | Decisão técnica | Arquiteto | [PRECISA CLAREZA] |
-| Q-07 — Janela de tempo do carimbo (exemplo do PDF: +5 min / −7 dias) | Decisão técnica | Arquiteto | [PREMISSA] adotar o exemplo do PDF até decisão |
-| Q-08 — Confirmar recebimento e apagar o envelope no servidor (opcional no PDF) | Decisão de escopo | Arquiteto | [PRECISA CLAREZA] |
-| Q-09 — Guardar mensagens decifradas localmente (opcional; se guardar, só cifradas) | Decisão de escopo | Arquiteto | [PRECISA CLAREZA] |
-| Q-10 — Identificadores dos usuários (CN) e domínio dos e-mails no SAN (D4) | Decisão | Dono | [PRECISA CLAREZA] |
-| Q-11 — Como o CSR vai do cliente à AC e o certificado volta (volume compartilhado, `docker compose cp`, endpoint) | Decisão técnica | Arquiteto | [PRECISA CLAREZA] |
-| Q-12 — Como o cliente obtém a LCR e como o proxy a recarrega após revogar; LCR vencida | Decisão técnica | Arquiteto | [PRECISA CLAREZA] |
-| Q-13 — Como apresentar a chave P-256 ao TLS do cliente sem violar "toda chave em disco com senha" | Risco técnico | Arquiteto | [PRECISA CLAREZA] |
-| Q-14 — Matrícula no CN da raiz: usar a do `aluno.env` do zip (D5); prazo e forma de envio (D7) | Questão | Dono | [PRECISA CLAREZA] |
-| Q-15 — Outras bibliotecas "consolidadas" além de `cryptography`/OpenSSL (D6) | Questão | Professor | [PREMISSA] só `cryptography` e OpenSSL |
+| D1 — Tabelas do PDF (p. 2–3, 15–16, 18) lidas por extração de texto; conferir visualmente pesos, exigências e cenários | Questão | A pessoa (dono) | Resolvida — a pessoa conferiu as tabelas e não apontou correção; R1–R13, os 10 cenários e os pesos da §17 valem como estão |
+| D2 — "Recusado (HTTP 400)" na E3 vs "conexão recusada" na E7: um 400 após o handshake conta como recusa? | Questão | Professor ou dono (impacta AC-005.5, AC-013.1, AC-013.2, AC-013.4) | Resolvida: ADR-008 — erro/alerta TLS, queda de conexão ou HTTP 400 do nginx contam como recusa |
+| D3 — "Toda chave privada em disco com senha" vale para a chave do certificado do servidor no volume do proxy? | Questão | Dono ou professor; Arquiteto desenha (impacta AC-007.9) | Resolvida: ADR-004 — a chave do servidor é gerada no proxy e cifrada com senha |
+| D9 — Registro local de ids recebidos e arquivo de chaves fixadas precisam ser cifrados? | Questão | Dono; Arquiteto desenha (impacta AC-011.6, AC-009.6, AC-012.4) | Resolvida: ADR-012 — estado local cifrado |
+| D7 — Prazo e forma de entrega (Moodle, e-mail) não constam do PDF | Questão | Dono | [RISCO ACEITO: pessoa, via Maestro, em 2026-12-01] segue em aberto; não bloqueia o desenvolvimento |
+| Q-01 — AC em scripts OpenSSL ou em Python `cryptography` (PDF §3) | Decisão técnica | Arquiteto | Resolvida: ADR-001 — scripts OpenSSL |
+| Q-02 — Flask ou FastAPI; qual banco do servidor | Decisão técnica | Arquiteto | Resolvida: ADR-002 — Flask + gunicorn, arquivos JSON (contrato de remoção ajustado pelo ADR-016) |
+| Q-03 — Onde gerar a chave do servidor (`proxy` ou `ac` + volume) | Decisão técnica | Arquiteto | Resolvida: ADR-004 |
+| Q-04 — Adaptar a estrutura de pastas sugerida (§5) | Decisão técnica | Arquiteto | Resolvida: ADR-015 |
+| Q-05 — `testar.sh` ou `testes.py`; uso de pytest | Decisão técnica | Arquiteto | Resolvida: ADR-014 — `testar.sh` no hospedeiro e pytest no cliente |
+| Q-06 — Forma de vincular Ed25519 ao certificado; formato exato do pacote e do envelope e serialização canônica do cabeçalho (AAD e assinatura) | Decisão técnica | Arquiteto | Resolvida: ADR-010 (vínculo) e ADR-011 (formatos e JSON canônico) |
+| Q-07 — Janela de tempo do carimbo (exemplo do PDF: +5 min / −7 dias) | Decisão técnica | Arquiteto | Resolvida: ADR-013 — +5 min / −7 dias |
+| Q-08 — Confirmar recebimento e apagar o envelope no servidor (opcional no PDF) | Decisão de escopo | Arquiteto | Resolvida: ADR-013 (remoção após processar) e ADR-016 (remoção pelo `armazenamento_id`) |
+| Q-09 — Guardar mensagens decifradas localmente (opcional; se guardar, só cifradas) | Decisão de escopo | Arquiteto | Resolvida: ADR-012 |
+| Q-10 — Identificadores dos usuários (CN) e domínio dos e-mails no SAN (D4) | Decisão | Dono | Resolvida: ADR-009 — `alice`, `bruno`, `eva`, e-mail em `cerradosaude.lab` |
+| Q-11 — Como o CSR vai do cliente à AC e o certificado volta (volume compartilhado, `docker compose cp`, endpoint) | Decisão técnica | Arquiteto | Resolvida: ADR-005 — via hospedeiro com `docker compose exec -T` |
+| Q-12 — Como o cliente obtém a LCR e como o proxy a recarrega após revogar; LCR vencida | Decisão técnica | Arquiteto | Resolvida: ADR-006 |
+| Q-13 — Como apresentar a chave P-256 ao TLS do cliente sem violar "toda chave em disco com senha" | Risco técnico | Arquiteto | Resolvida: ADR-007 — PKCS#8 cifrado na tmpfs |
+| Q-14 — Matrícula no CN da raiz: usar a do `aluno.env` do zip (D5) | Questão | Dono | Resolvida: a pessoa autorizou; a matrícula vai só no `.env` fora do Git (RFC-002 P5, ADR-009, AC-018.2) |
+| Q-15 — Outras bibliotecas "consolidadas" além de `cryptography`/OpenSSL (D6) | Questão | Professor | Resolvida: RFC-001 P2 — só `cryptography` e OpenSSL fazem criptografia (não há ADR próprio; a restrição está no REQ-018, AC-018.4) |
 | Risco — Itens que funcionam mas não aparecem no vídeo perdem nota | Risco | Aluno | [PREMISSA] mitigado pelo roteiro de 10 blocos (REQ-016) |
 
 ---
@@ -377,7 +378,9 @@ Critérios que serão pontuados (peso por prioridade: P0=3, P1=2, P2=0). IDs **c
 - REQ-015: AC-015.1 a AC-015.7 [e2e]; AC-015.8 [unit] — testes
 - REQ-016: AC-016.1 a AC-016.14 [manual] — vídeo
 - REQ-017: AC-017.1 a AC-017.7 [manual] — README e entrega
-- REQ-018: AC-018.4 [unit]; AC-018.6, AC-018.7 [e2e]; AC-018.1 a AC-018.3, AC-018.5 [manual] — restrições
+- REQ-018: AC-018.4 [unit] — restrições (só bibliotecas consolidadas)
+- REQ-018: AC-018.6, AC-018.7 [e2e] — restrições (servidor e chaves do cliente)
+- REQ-018: AC-018.1, AC-018.2, AC-018.3, AC-018.5 [manual] — restrições (repositório e imagens)
 
 **P1**
 - REQ-012: AC-012.1, AC-012.3 [unit]; AC-012.2, AC-012.4 [e2e] — erros úteis, log, higiene de chave
@@ -403,4 +406,4 @@ Sem constitution no projeto — nada a checar.
 - [x] Desenho técnico (o "COMO") não-trivial → **`tdd`** (Arquiteto)
 - [ ] Especificar e implementar → **`spec`** (depois do TDD)
 
-**Notas de handoff (o "COMO" tirado dos requisitos):** o Arquiteto decide as questões Q-01 a Q-15 e D2, D3, D9 da seção 7. Riscos técnicos já levantados em `docs/visao-geral.md` §5 para o desenho: chave do mTLS no `requests`/`ssl` a partir de arquivo; recarga do `ssl_crl` no nginx e LCR vencida; limite de memória do scrypt com n=2^15; serialização canônica do cabeçalho; 400 vs "conexão recusada". D1 (conferência visual das tabelas do PDF) fica pendente com a pessoa.
+**Notas de handoff (o "COMO" tirado dos requisitos):** o Arquiteto decidiu as questões Q-01 a Q-15 e D2, D3, D9 da seção 7 (ADR-001 a ADR-016). Riscos técnicos já levantados em `docs/visao-geral.md` §5 para o desenho: chave do mTLS no `requests`/`ssl` a partir de arquivo; recarga do `ssl_crl` no nginx e LCR vencida; limite de memória do scrypt com n=2^15; serialização canônica do cabeçalho; 400 vs "conexão recusada". D1 (conferência visual das tabelas do PDF) foi resolvida pela pessoa, sem correção.
