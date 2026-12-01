@@ -118,3 +118,176 @@ AC_004_5_crl_contem_as_listas_da_raiz_e_da_intermediaria() {
         openssl crl -in "$d/crl_1.pem" -CAfile /pki/raiz.pem -noout >/dev/null 2>&1 && openssl crl -in "$d/crl_2.pem" -CAfile /pki/intermediaria.pem -noout >/dev/null 2>&1; r=$?; rm -rf "$d"; exit $r' \
         || { echo "as LCRs de crl.pem não verificam com a raiz e a intermediária (nessa ordem)"; return 1; }
 }
+
+# ---------------------------------------------------------------------------------------------
+# Emissão (REQ-003 e REQ-004). Cada teste cria os seus CSRs de teste dentro do contêiner ac (em
+# /tmp, apagados ao fim) e chama emitir.sh como o fluxo real faria: CSR no stdin, PEM no stdout.
+
+# Executa um script bash (lido do stdin da função) dentro do ac; argumentos viram $1, $2...
+_acs() { MSYS_NO_PATHCONV=1 docker compose exec -T ac bash -s -- "$@"; }
+
+# Emite um certificado de teste e imprime o texto completo (-text) dele. Uso: _emitido_texto <tipo> <id>
+_emitido_texto() {
+    _acs "$1" "$2" <<'E'
+set -e
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$d/k.pem" -out "$d/r.csr" \
+    -subj "/C=BR/O=Rede Cerrado Saude/CN=$( [ "$1" = servidor ] && echo mensageiro.lab || echo "$2" )" 2>/dev/null
+/ac/scripts/emitir.sh "$1" "$2" < "$d/r.csr" 2>/dev/null > "$d/c.pem"
+openssl x509 -in "$d/c.pem" -noout -text
+E
+}
+
+AC_003_1_servidor_emitido_pela_intermediaria_a_partir_de_csr() {
+    _pki_pronta || return 1
+    local t
+    t="$(_emitido_texto servidor mensageiro.lab)" || { echo "emitir.sh servidor falhou"; return 1; }
+    echo "$t" | grep -q "Issuer: .*CN = AC Intermediaria Mensageiro" || { echo "emissor não é a intermediária"; return 1; }
+    echo "$t" | grep -q "Subject: .*CN = mensageiro.lab" || { echo "CN do servidor não é mensageiro.lab"; return 1; }
+}
+
+AC_003_2_servidor_com_san_dns_mensageiro_lab() {
+    _pki_pronta || return 1
+    _emitido_texto servidor mensageiro.lab | grep -A1 "Subject Alternative Name" | grep -q "DNS:mensageiro.lab" \
+        || { echo "SAN do servidor sem DNS:mensageiro.lab"; return 1; }
+}
+
+AC_003_3_servidor_com_eku_server_auth() {
+    _pki_pronta || return 1
+    local t
+    t="$(_emitido_texto servidor mensageiro.lab)"
+    echo "$t" | grep -A1 "Extended Key Usage" | grep -q "TLS Web Server Authentication" || { echo "sem serverAuth"; return 1; }
+    ! echo "$t" | grep -A1 "Extended Key Usage" | grep -q "Client Authentication" || { echo "servidor com clientAuth"; return 1; }
+}
+
+AC_003_4_servidor_com_validade_de_90_dias() {
+    _pki_pronta || return 1
+    local dias
+    dias="$(_acs <<'E'
+set -e
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$d/k.pem" -out "$d/r.csr" -subj "/C=BR/O=Rede Cerrado Saude/CN=mensageiro.lab" 2>/dev/null
+/ac/scripts/emitir.sh servidor mensageiro.lab < "$d/r.csr" 2>/dev/null > "$d/c.pem"
+s=$(date -d "$(openssl x509 -in "$d/c.pem" -noout -startdate | cut -d= -f2)" +%s)
+e=$(date -d "$(openssl x509 -in "$d/c.pem" -noout -enddate | cut -d= -f2)" +%s)
+echo $(( (e - s) / 86400 ))
+E
+)"
+    dias="$(echo "$dias" | tr -d '\r')"
+    [ "$dias" = "90" ] || { echo "validade do servidor: $dias dias (esperado 90)"; return 1; }
+}
+
+AC_003_5_usuario_com_eku_client_auth() {
+    _pki_pronta || return 1
+    local t
+    t="$(_emitido_texto usuario alice)" || { echo "emitir.sh usuario falhou"; return 1; }
+    echo "$t" | grep -A1 "Extended Key Usage" | grep -q "TLS Web Client Authentication" || { echo "sem clientAuth"; return 1; }
+    ! echo "$t" | grep -A1 "Extended Key Usage" | grep -qE "Server Authentication|E-mail Protection" || { echo "EKU além de clientAuth"; return 1; }
+}
+
+AC_003_6_usuario_com_cn_igual_ao_id() {
+    _pki_pronta || return 1
+    local id
+    for id in alice bruno eva; do
+        _emitido_texto usuario "$id" | grep -q "Subject: .*CN = $id\$" || { echo "CN do certificado de $id não é '$id'"; return 1; }
+    done
+}
+
+AC_003_7_usuario_com_email_no_san() {
+    _pki_pronta || return 1
+    local id
+    for id in alice bruno eva; do
+        _emitido_texto usuario "$id" | grep -A1 "Subject Alternative Name" | grep -q "email:$id@cerradosaude.lab" \
+            || { echo "SAN de $id sem email:$id@cerradosaude.lab"; return 1; }
+    done
+}
+
+AC_003_9_openssl_verify_ok_para_servidor_e_usuarios() {
+    _pki_pronta || return 1
+    local r
+    r="$(_acs <<'E'
+set -e
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+for par in "servidor mensageiro.lab" "usuario alice" "usuario bruno" "usuario eva"; do
+    set -- $par
+    openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$d/k.pem" -out "$d/r.csr" -subj "/C=BR/O=Rede Cerrado Saude/CN=$2" 2>/dev/null
+    /ac/scripts/emitir.sh "$1" "$2" < "$d/r.csr" 2>/dev/null > "$d/c.pem"
+    printf '%s: ' "$2"; openssl verify -CAfile /pki/raiz.pem -untrusted /pki/intermediaria.pem "$d/c.pem" | sed 's/.*: //'
+done
+E
+)" || { echo "falha ao emitir ou verificar"; return 1; }
+    [ "$(echo "$r" | tr -d '\r' | grep -c ': OK$')" = "4" ] || { echo "$r"; return 1; }
+}
+
+AC_003_10_x509_text_mostra_as_extensoes_especificadas() {
+    _pki_pronta || return 1
+    local t
+    t="$(_emitido_texto usuario alice)"
+    for ext in "Basic Constraints: critical" "CA:FALSE" "Key Usage: critical" "Digital Signature" "Extended Key Usage" "Subject Alternative Name" "Subject Key Identifier" "Authority Key Identifier"; do
+        echo "$t" | grep -q "$ext" || { echo "x509 -text sem '$ext'"; return 1; }
+    done
+}
+
+AC_004_1_csr_com_assinatura_invalida_e_recusado() {
+    _pki_pronta || return 1
+    local saida rc
+    saida="$(_acs <<'E' 2>&1
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$d/k.pem" -out "$d/r.csr" -subj "/C=BR/O=Rede Cerrado Saude/CN=alice" 2>/dev/null
+openssl req -in "$d/r.csr" -outform DER -out "$d/r.der"
+sz=$(stat -c %s "$d/r.der")
+# Troca o último byte da assinatura (o CSR continua legível, mas a assinatura deixa de valer).
+head -c $((sz - 1)) "$d/r.der" > "$d/t.der"; printf '\x00' >> "$d/t.der"
+openssl req -inform DER -in "$d/t.der" -out "$d/t.csr" 2>/dev/null || cp "$d/r.csr" "$d/t.csr"
+/ac/scripts/emitir.sh usuario alice < "$d/t.csr"; echo "rc=$?"
+E
+)"
+    echo "$saida" | tr -d '\r' | grep -q "^rc=3$" || { echo "esperado recusa (rc=3): $saida"; return 1; }
+    echo "$saida" | grep -qiE "assinatura do CSR inválida|CSR ilegível" || { echo "mensagem de recusa não explícita: $saida"; return 1; }
+}
+
+AC_004_2_csr_que_pede_ca_true_e_recusado() {
+    _pki_pronta || return 1
+    local saida
+    saida="$(_acs <<'E' 2>&1
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+printf '[req]\ndistinguished_name=dn\nprompt=no\nreq_extensions=ext\n[dn]\nC=BR\nO=Rede Cerrado Saude\nCN=alice\n[ext]\nbasicConstraints=critical,CA:TRUE\n' > "$d/c.cnf"
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$d/k.pem" -out "$d/r.csr" -config "$d/c.cnf" 2>/dev/null
+/ac/scripts/emitir.sh usuario alice < "$d/r.csr"; echo "rc=$?"
+E
+)"
+    echo "$saida" | tr -d '\r' | grep -q "^rc=3$" || { echo "esperado recusa (rc=3): $saida"; return 1; }
+    echo "$saida" | grep -q "CA:TRUE" || { echo "mensagem de recusa não cita CA:TRUE: $saida"; return 1; }
+}
+
+AC_004_3_base_de_emitidos_com_index_e_copia_por_serial() {
+    _pki_pronta || return 1
+    local r
+    r="$(_acs <<'E'
+set -e
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$d/k.pem" -out "$d/r.csr" -subj "/C=BR/O=Rede Cerrado Saude/CN=bruno" 2>/dev/null
+/ac/scripts/emitir.sh usuario bruno < "$d/r.csr" 2>/dev/null > "$d/c.pem"
+s=$(openssl x509 -in "$d/c.pem" -noout -serial | cut -d= -f2)
+grep -q "$s" /ac/dados/inter/index.txt && echo "index-ok"
+[ -s "/ac/dados/inter/emitidos/$s.pem" ] && cmp -s "$d/c.pem" "/ac/dados/inter/emitidos/$s.pem" && echo "copia-ok"
+E
+)" || { echo "falha ao emitir"; return 1; }
+    echo "$r" | grep -q "index-ok" || { echo "serial emitido não está em index.txt"; return 1; }
+    echo "$r" | grep -q "copia-ok" || { echo "sem cópia do certificado por número de série"; return 1; }
+}
+
+AC_004_1_csr_de_chave_fora_de_p256_e_cn_diferente_do_id_sao_recusados() {
+    _pki_pronta || return 1
+    local saida
+    saida="$(_acs <<'E' 2>&1
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout "$d/k.pem" -out "$d/a.csr" -subj "/C=BR/O=Rede Cerrado Saude/CN=alice" 2>/dev/null
+/ac/scripts/emitir.sh usuario alice < "$d/a.csr" >/dev/null; echo "p384-rc=$?"
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$d/k2.pem" -out "$d/b.csr" -subj "/C=BR/O=Rede Cerrado Saude/CN=eva" 2>/dev/null
+/ac/scripts/emitir.sh usuario bruno < "$d/b.csr" >/dev/null; echo "cn-rc=$?"
+E
+)"
+    echo "$saida" | tr -d '\r' | grep -q "p384-rc=3" || { echo "CSR P-384 não foi recusado: $saida"; return 1; }
+    echo "$saida" | tr -d '\r' | grep -q "cn-rc=3" || { echo "CSR com CN ≠ id não foi recusado: $saida"; return 1; }
+}
