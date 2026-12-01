@@ -277,6 +277,79 @@ E
     echo "$r" | grep -q "copia-ok" || { echo "sem cópia do certificado por número de série"; return 1; }
 }
 
+# Emite um certificado de teste para <id> e imprime o serial (hex). Uso: _emitir_serial <id>
+_emitir_serial() {
+    _acs "$1" <<'E'
+set -e
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$d/k.pem" -out "$d/r.csr" -subj "/C=BR/O=Rede Cerrado Saude/CN=$1" 2>/dev/null
+/ac/scripts/emitir.sh usuario "$1" < "$d/r.csr" 2>/dev/null > "$d/c.pem"
+openssl x509 -in "$d/c.pem" -noout -serial | cut -d= -f2
+E
+}
+
+AC_004_4_revogar_por_serial_marca_r_e_gera_nova_lcr_com_as_duas_listas() {
+    _pki_pronta || return 1
+    local serial r
+    serial="$(_emitir_serial eva | tr -d '\r')" || { echo "falha ao emitir o certificado de teste"; return 1; }
+    # serial em minúsculas e com 0x: o script normaliza.
+    r="$(_acs "0x$(echo "$serial" | tr 'A-F' 'a-f')" <<'E' 2>&1
+/ac/scripts/revogar.sh "$1" >/dev/null 2>&1; echo "rc=$?"
+s=$(echo "${1#0x}" | tr 'a-f' 'A-F')
+awk -F'\t' -v s="$s" '$4 == s {print "status=" $1}' /ac/dados/inter/index.txt
+n=$(grep -c "BEGIN X509 CRL" /pki/crl.pem); echo "listas=$n"
+d=$(mktemp -d); awk -v d="$d" '/BEGIN X509 CRL/{n++} {print > (d "/c" n ".pem")}' /pki/crl.pem
+openssl crl -in "$d/c2.pem" -noout -text | grep -qi "Serial Number: $s" && echo "na-lcr=sim" || echo "na-lcr=nao"
+openssl crl -in "$d/c1.pem" -CAfile /pki/raiz.pem -noout >/dev/null 2>&1 && openssl crl -in "$d/c2.pem" -CAfile /pki/intermediaria.pem -noout >/dev/null 2>&1 && echo "verifica=sim" || echo "verifica=nao"
+rm -rf "$d"
+E
+)"
+    r="$(echo "$r" | tr -d '\r')"
+    echo "$r" | grep -q "^rc=0$" || { echo "revogar.sh falhou: $r"; return 1; }
+    echo "$r" | grep -q "^status=R$" || { echo "o serial não ficou como R no index.txt: $r"; return 1; }
+    echo "$r" | grep -q "^listas=2$" || { echo "crl.pem sem as duas listas: $r"; return 1; }
+    echo "$r" | grep -q "^na-lcr=sim$" || { echo "o serial revogado não aparece na LCR da intermediária: $r"; return 1; }
+    echo "$r" | grep -q "^verifica=sim$" || { echo "as listas de crl.pem não verificam: $r"; return 1; }
+}
+
+AC_004_4_serial_inexistente_ou_ja_revogado_retorna_erro() {
+    _pki_pronta || return 1
+    local serial r
+    r="$(_acs <<'E' 2>&1
+/ac/scripts/revogar.sh DEADBEEFDEADBEEF >/dev/null 2>&1; echo "inexistente=$?"
+/ac/scripts/revogar.sh nao-e-hex >/dev/null 2>&1; echo "invalido=$?"
+E
+)"
+    r="$(echo "$r" | tr -d '\r')"
+    echo "$r" | grep -q "^inexistente=3$" && echo "$r" | grep -q "^invalido=3$" || { echo "esperado código 3 nos dois casos: $r"; return 1; }
+    # Já revogado: revogar de novo o mesmo serial também falha.
+    serial="$(_emitir_serial eva | tr -d '\r')"
+    r="$(_acs "$serial" <<'E' 2>&1
+/ac/scripts/revogar.sh "$1" >/dev/null 2>&1; echo "primeira=$?"
+/ac/scripts/revogar.sh "$1" >/dev/null 2>&1; echo "segunda=$?"
+E
+)"
+    r="$(echo "$r" | tr -d '\r')"
+    echo "$r" | grep -q "^primeira=0$" && echo "$r" | grep -q "^segunda=3$" || { echo "esperado primeira=0 e segunda=3: $r"; return 1; }
+}
+
+AC_004_4_revogar_por_usuario_revoga_os_certificados_validos_dele() {
+    _pki_pronta || return 1
+    local r
+    _emitir_serial bruno >/dev/null || { echo "falha ao emitir"; return 1; }
+    r="$(_acs <<'E' 2>&1
+/ac/scripts/revogar.sh --usuario bruno >/dev/null 2>&1; echo "rc=$?"
+echo "validos-bruno=$(awk -F'\t' '$1 == "V" && $6 ~ /CN=bruno$/' /ac/dados/inter/index.txt | wc -l)"
+echo "revogados-bruno=$(awk -F'\t' '$1 == "R" && $6 ~ /CN=bruno$/' /ac/dados/inter/index.txt | wc -l)"
+/ac/scripts/revogar.sh --usuario bruno >/dev/null 2>&1; echo "de-novo=$?"
+E
+)"
+    r="$(echo "$r" | tr -d '\r')"
+    echo "$r" | grep -q "^rc=0$" && echo "$r" | grep -q "^validos-bruno=0$" || { echo "bruno ainda tem certificado válido: $r"; return 1; }
+    echo "$r" | grep -qE "^revogados-bruno=[1-9]" || { echo "nenhum certificado de bruno ficou R: $r"; return 1; }
+    echo "$r" | grep -q "^de-novo=3$" || { echo "sem certificado válido deveria sair com código 3: $r"; return 1; }
+}
+
 AC_004_1_csr_de_chave_fora_de_p256_e_cn_diferente_do_id_sao_recusados() {
     _pki_pronta || return 1
     local saida
