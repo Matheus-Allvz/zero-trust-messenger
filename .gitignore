@@ -1,0 +1,35 @@
+# Segredos e configuração local
+.env
+*.env
+!.env.exemplo
+
+# Volumes e dados
+volumes/
+
+# Material criptográfico gerado
+*.key
+*.pem
+*.p12
+*.pfx
+*.csr
+*.crl
+*.crt
+*.srl
+**/emitidos/
+**/index.txt*
+**/crlnumber*
+
+# Material de apoio e enunciado (não versionar)
+Outras Atividades/
+/*.pdf
+
+# Estado interno da ferramenta (só a especificação em .aracne/spec entra)
+.aracne/spec/quadro/
+.aracne/agentes/
+.aracne/*.json
+.aracne/*.jsonl
+
+# Python
+__pycache__/
+.venv/
+.pytest_cache/
