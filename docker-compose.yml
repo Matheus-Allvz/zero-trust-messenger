@@ -1,9 +1,9 @@
 # Mensageiro Seguro: 4 serviços na rede "mensageiro".
-# Só o proxy publica porta (8443); o servidor usa apenas "expose".
+# Só o proxy publica porta (PORTA_PROXY, padrão 8443); o servidor usa apenas "expose".
+# Sem container_name nem sub-rede fixa: cada worktree sobe a sua própria pilha (COMPOSE_PROJECT_NAME).
 services:
   ac:
     build: ./ac
-    container_name: ac
     command: ["sleep", "infinity"]
     environment:
       MATRICULA: ${MATRICULA:-}
@@ -16,7 +16,6 @@ services:
 
   proxy:
     build: ./proxy
-    container_name: proxy
     environment:
       SENHA_CHAVE_SERVIDOR: ${SENHA_CHAVE_SERVIDOR:-}
       PROXY_TOKEN: ${PROXY_TOKEN:-}
@@ -24,14 +23,13 @@ services:
       - proxy_dados:/proxy/dados
       - pki_publico:/pki:ro
     ports:
-      - "8443:8443"
+      - "${PORTA_PROXY:-8443}:8443"
     networks:
       mensageiro:
         aliases: [mensageiro.lab]
 
   servidor:
     build: ./servidor
-    container_name: servidor
     environment:
       PROXY_TOKEN: ${PROXY_TOKEN:-}
     expose:
@@ -43,7 +41,6 @@ services:
 
   cliente:
     build: ./cliente
-    container_name: cliente
     command: ["sleep", "infinity"]
     volumes:
       - dados_alice:/dados/alice

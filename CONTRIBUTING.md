@@ -22,3 +22,13 @@
 
 ## Merge
 - Integrar na `main` somente depois da aprovação do revisor.
+
+## Uma worktree por agente
+Para um agente não atrapalhar as branches nem a pilha Docker do outro:
+- A pasta principal do repositório fica sempre na `main`. Ninguém troca a branch dela.
+- Cada agente trabalha na sua própria worktree, fora da pasta principal:
+  `git worktree add ../zt-<agente> <branch-da-etapa>`. Uma branch só pode estar aberta em uma worktree por vez.
+- Os commits da tarefa ficam na branch da etapa, dentro da worktree do agente. Trocar de etapa é `git switch` dentro da própria worktree.
+- Cada worktree sobe a sua pilha Docker sem conflito: no arquivo de variáveis da worktree, defina um `COMPOSE_PROJECT_NAME`
+  próprio (ex.: `zt-plutao`) e uma `PORTA_PROXY` livre (o padrão é 8443). O compose não usa `container_name` nem sub-rede fixa.
+- Remover worktree, apagar branch e limpar worktrees antigas dependem de aprovação.
