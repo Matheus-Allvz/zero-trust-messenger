@@ -1,0 +1,14 @@
+.git
+.env
+*.env
+volumes/
+*.key
+*.pem
+*.csr
+*.crl
+*.p12
+Outras Atividades/
+.aracne/
+__pycache__/
+.venv/
+.pytest_cache/
