@@ -16,6 +16,11 @@ if [ -z "${MATRICULA:-}" ]; then
 fi
 export MATRICULA
 
+# O openssl expande $ENV::SAN_EXT ao ler intermediaria.cnf, mesmo em comandos que não usam o perfil
+# (req, gencrl). Este valor só evita o erro de "variável sem valor"; emitir.sh define o SAN real a cada
+# emissão, e o SAN nunca vem do CSR.
+export SAN_EXT="${SAN_EXT:-DNS:nao-usado.invalid}"
+
 # Falha com mensagem clara se a variável de senha indicada não estiver definida.
 exigir_senha() {
     local nome="$1"
