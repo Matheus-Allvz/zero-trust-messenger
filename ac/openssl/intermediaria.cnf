@@ -40,7 +40,7 @@ subjectAltName         = $ENV::SAN_EXT
 subjectKeyIdentifier   = hash
 authorityKeyIdentifier = keyid:always
 
-[ v3_usuario ]
+[ v3_cliente ]
 basicConstraints       = critical, CA:FALSE
 keyUsage               = critical, digitalSignature
 extendedKeyUsage       = clientAuth
