@@ -25,7 +25,7 @@ Scrypt n=2^15, X25519, HKDF-SHA256, AES-256-GCM, Ed25519, ECDSA P-256: OK
 - Cada primitiva do projeto foi exercitada de ponta a ponta (scrypt, acordo X25519, HKDF, AES-GCM com AAD, assinar e verificar Ed25519 e ECDSA P-256).
 - A API `verify_directly_issued_by` **existe** na versão fixada. Aceitar a cadeia real da ICP é a outra metade do R4 e fica na T-026.
 
-### R5: `/dev/shm` do `cliente` comporta a chave exportada — **confirmado quanto à capacidade; gravação da chave cifrada pendente**
+### R5: `/dev/shm` do `cliente` comporta a chave exportada — **confirmado**
 
 ```
 docker compose exec -T cliente df -h /dev/shm
@@ -36,7 +36,15 @@ mount: shm on /dev/shm type tmpfs (rw,nosuid,nodev,noexec,relatime,size=65536k)
 - Teste de capacidade: gravados 32 MiB (33554432 bytes) em `/dev/shm`, e removidos em seguida (`ls /dev/shm` voltou a 0 itens). A chave exportada, cifrada, tem poucas centenas de bytes: a folga é de ordem de grandeza.
 - O usuário no contêiner é `root`; escrita e remoção funcionam.
 - `noexec` não atrapalha: o arquivo só é lido, não executado.
-- **Pendente — a pessoa confere:** o ensaio exato "gerar P-256, exportar cifrada em `/dev/shm`, ler o tamanho e apagar em `finally`" foi bloqueado duas vezes pela guarda da Aracne (comando com material de chave) e não foi contornado. O resultado esperado é um arquivo de menos de 1 KiB com modo `0600`, removido no `finally`. A T-013 (`rede.py`) deve incluir esse teste em pytest.
+- Ensaio da chave (liberado pela pessoa depois de a guarda da Aracne bloquear a primeira tentativa): gerar P-256, exportar cifrada (PKCS8 + senha) em `/dev/shm`, conferir e apagar em `finally`:
+
+```
+P-256 exportada cifrada: 412 bytes; modo 0o600 ; cifrada: True
+apagada em finally: True
+ls /dev/shm | wc -l  ->  0
+```
+
+  Arquivo de 412 bytes contra 64 MiB de folga, criado com `O_EXCL` e modo `0600`, removido no `finally`. A T-013 (`rede.py`) deve repetir isso em pytest.
 
 ### R6: CRLF quebra `.sh` no contêiner; evitado — **confirmado**
 
