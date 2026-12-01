@@ -364,3 +364,46 @@ E
     echo "$saida" | tr -d '\r' | grep -q "p384-rc=3" || { echo "CSR P-384 não foi recusado: $saida"; return 1; }
     echo "$saida" | tr -d '\r' | grep -q "cn-rc=3" || { echo "CSR com CN ≠ id não foi recusado: $saida"; return 1; }
 }
+
+# ---------------------------------------------------------------------------------------------
+# Orquestração da PKI no hospedeiro (REQ-015, AC-015.1).
+
+# Número de série da raiz atual (vazio se ainda não existe).
+_serial_raiz() { _ac 'openssl x509 -in /ac/dados/raiz/raiz.crt -noout -serial 2>/dev/null | cut -d= -f2' 2>/dev/null | tr -d '\r'; }
+
+AC_015_1_inicializar_pki_recriar_roda_duas_vezes_e_a_raiz_muda() {
+    local antes s1 s2
+    antes="$(_serial_raiz)"
+    scripts/inicializar_pki.sh --recriar >/dev/null 2>&1 || { echo "1ª execução de inicializar_pki.sh --recriar falhou"; return 1; }
+    s1="$(_serial_raiz)"
+    scripts/inicializar_pki.sh --recriar >/dev/null 2>&1 || { echo "2ª execução de inicializar_pki.sh --recriar falhou"; return 1; }
+    s2="$(_serial_raiz)"
+    [ -n "$s1" ] && [ -n "$s2" ] || { echo "a raiz não existe depois de --recriar"; return 1; }
+    [ "$s1" != "$s2" ] || { echo "o serial da raiz não mudou entre as duas execuções ($s1)"; return 1; }
+    [ -z "$antes" ] || [ "$antes" != "$s1" ] || { echo "o serial da raiz não mudou na 1ª execução ($antes)"; return 1; }
+    _ac 'openssl verify -CAfile /pki/raiz.pem /pki/intermediaria.pem' >/dev/null \
+        || { echo "a cadeia recriada não fecha (intermediária não verifica contra a raiz)"; return 1; }
+    [ "$(_ac 'grep -c "BEGIN X509 CRL" /pki/crl.pem' | tr -d '\r')" = "2" ] || { echo "crl.pem recriado sem as duas listas"; return 1; }
+}
+
+AC_015_1_emitir_servidor_entrega_fullchain_valido_ao_proxy() {
+    _pki_pronta || return 1
+    local criado=0 r
+    # Enquanto o proxy não gera o CSR sozinho (T-009), este teste faz o papel dele: CSR com CN mensageiro.lab.
+    if ! docker compose exec -T proxy test -s /proxy/dados/servidor.csr 2>/dev/null; then
+        criado=1
+        MSYS_NO_PATHCONV=1 docker compose exec -T proxy sh -c 'openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /tmp/teste_servidor.k -out /proxy/dados/servidor.csr -subj "/C=BR/O=Rede Cerrado Saude/CN=mensageiro.lab" 2>/dev/null' \
+            || { echo "não consegui gerar o CSR de teste no proxy"; return 1; }
+    fi
+    ESPERA_CSR=6 scripts/emitir_servidor.sh >/dev/null 2>&1 || { echo "scripts/emitir_servidor.sh falhou"; return 1; }
+    r="$(MSYS_NO_PATHCONV=1 docker compose exec -T proxy sh -c '
+        n=$(grep -c "BEGIN CERTIFICATE" /proxy/dados/fullchain.pem); echo "certs=$n"
+        openssl verify -CAfile /pki/raiz.pem -untrusted /pki/intermediaria.pem /proxy/dados/fullchain.pem | sed "s/.*: /verify=/"
+        openssl x509 -in /proxy/dados/fullchain.pem -noout -ext subjectAltName | grep -o "DNS:mensageiro.lab" | head -1' | tr -d '\r')"
+    if [ "$criado" = 1 ]; then
+        MSYS_NO_PATHCONV=1 docker compose exec -T proxy sh -c 'rm -f /tmp/teste_servidor.k /proxy/dados/servidor.csr /proxy/dados/fullchain.pem' >/dev/null 2>&1
+    fi
+    echo "$r" | grep -q "^certs=2$" || { echo "fullchain.pem deveria ter 2 certificados (servidor + intermediária): $r"; return 1; }
+    echo "$r" | grep -q "^verify=OK$" || { echo "fullchain.pem não verifica contra a raiz: $r"; return 1; }
+    echo "$r" | grep -q "DNS:mensageiro.lab" || { echo "certificado do servidor sem SAN DNS:mensageiro.lab: $r"; return 1; }
+}
