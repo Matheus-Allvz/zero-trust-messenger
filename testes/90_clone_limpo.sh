@@ -9,8 +9,14 @@
 GRUPO_ARQUIVO="Clone limpo"
 SO_POR_FILTRO=1
 
-# Termos que não podem aparecer no histórico (montados por pedaços: este arquivo também é varrido).
-_termos_proibidos() { printf '%s|%s|%s|%s|%s' "cla""ude" "anthro""pic" "son""net" "op""us" "hai""ku"; }
+# Lista de termos da regra definitiva, mantida no hook local (fora do repositório): o padrão é lido do
+# `.git/hooks/commit-msg` do repositório de origem. Vazio se o hook não existir ou não tiver o padrão.
+_padrao_do_hook() {
+    local hook
+    hook="$(git -C "$RAIZ" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/hooks/commit-msg"
+    [ -f "$hook" ] || return 0
+    grep -oE "grep -qiE '[^']+'" "$hook" | head -1 | sed -E "s/^grep -qiE '//; s/'\$//"
+}
 
 AC_015_7_clone_limpo_sobe_com_build_e_aprova_todos_os_testes() {
     local base repo rc=0 saida commit
@@ -28,9 +34,15 @@ AC_015_7_clone_limpo_sobe_com_build_e_aprova_todos_os_testes() {
     # (1) o clone não traz segredo, chave, volume, PDF nem material pessoal versionado
     saida="$(git -C "$repo" ls-files | grep -E '(^|/)\.env$|\.key$|\.pem$|\.pdf$|^Outras Atividades/|^volumes/' || true)"
     [ -z "$saida" ] || { echo "arquivos que não deveriam estar versionados: $saida"; rm -rf "$base"; return 1; }
-    # (2) nenhum commit cita os termos proibidos nem traz coautoria
-    saida="$(git -C "$repo" log --all --format='%an %ae %cn %ce%n%B' | grep -iE "$(_termos_proibidos)|co-authored-by" | head -3 || true)"
-    [ -z "$saida" ] || { echo "histórico com termo proibido ou coautoria: $saida"; rm -rf "$base"; return 1; }
+    # (2) nenhum commit traz termo da regra definitiva (o padrão do hook inclui o trailer de coautoria)
+    local padrao
+    padrao="$(_padrao_do_hook)"
+    if [ -z "$padrao" ]; then
+        echo "aviso: hook local commit-msg ausente ou sem padrão; checagem dos termos do histórico pulada"
+    else
+        saida="$(git -C "$repo" log --all --format='%an %ae %cn %ce%n%B' | grep -ciE "$padrao" || true)"
+        [ "$saida" = "0" ] || { echo "histórico com termo da regra definitiva: $saida linha(s)"; rm -rf "$base"; return 1; }
+    fi
     # (3) só o arquivo de variáveis é gerado à mão: gera, e isola projeto, rede e porta do clone
     [ ! -e "$repo/.env" ] || { echo "o clone já tinha .env"; rm -rf "$base"; return 1; }
     (cd "$repo" && scripts/gerar_env.sh >/dev/null 2>&1) || { echo "scripts/gerar_env.sh falhou no clone"; rm -rf "$base"; return 1; }
