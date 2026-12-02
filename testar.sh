@@ -9,6 +9,28 @@ set -u
 RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$RAIZ"
 
+FILTRO=""
+if [ "${1:-}" = "--so" ]; then
+    FILTRO="${2:-}"
+    if [ -z "$FILTRO" ]; then
+        echo "uso: ./testar.sh [--so <prefixo>]" >&2
+        exit 2
+    fi
+elif [ $# -gt 0 ]; then
+    echo "uso: ./testar.sh [--so <prefixo>]" >&2
+    exit 2
+fi
+
+# Execução completa: garante o arquivo de variáveis (segredos aleatórios, fora do Git) e o ambiente no ar.
+# Com --so o ambiente não é mexido. Nada disso imprime segredo.
+if [ -z "$FILTRO" ]; then
+    if [ ! -f "$RAIZ/.env" ]; then
+        echo "arquivo de variáveis ausente: gerando com scripts/gerar_env.sh" >&2
+        scripts/gerar_env.sh >/dev/null || { echo "scripts/gerar_env.sh falhou" >&2; exit 1; }
+    fi
+    docker compose up -d >/dev/null 2>&1 || { echo "docker compose up -d falhou" >&2; exit 1; }
+fi
+
 # Lê do arquivo de variáveis só o que os testes precisam (nome da rede e porta do proxy), sem carregar
 # nenhum segredo no ambiente do testador. O ambiente já definido tem prioridade.
 _le_variavel() {
@@ -43,19 +65,9 @@ teste() {
 
 grupo() { echo; echo "== $1 =="; }
 
-FILTRO=""
-if [ "${1:-}" = "--so" ]; then
-    FILTRO="${2:-}"
-    if [ -z "$FILTRO" ]; then
-        echo "uso: ./testar.sh [--so <prefixo>]" >&2
-        exit 2
-    fi
-elif [ $# -gt 0 ]; then
-    echo "uso: ./testar.sh [--so <prefixo>]" >&2
-    exit 2
-fi
-
-# Carrega cada arquivo em ordem e registra as funções AC_* que ele definiu, na ordem do arquivo.
+# Carrega cada arquivo em ordem e registra as funções AC_* que ele definiu. Dentro de um arquivo a ordem é a
+# alfabética natural (sort -V); um arquivo que dependa de sequência (ex.: ataques, em que a revogação da Eva
+# vem antes do último cenário) declara ORDEM_DE_DEFINICAO=1 e roda na ordem em que as funções aparecem nele.
 FUNCOES=()
 declare -A GRUPOS=()
 for arq in "$RAIZ"/testes/*.sh; do
@@ -63,9 +75,14 @@ for arq in "$RAIZ"/testes/*.sh; do
     antes="$(declare -F | awk '{print $3}' | grep '^AC_' | sort)"
     # shellcheck disable=SC1090
     GRUPO_ARQUIVO=""
+    ORDEM_DE_DEFINICAO=0
     source "$arq"
     depois="$(declare -F | awk '{print $3}' | grep '^AC_' | sort)"
-    novas="$(comm -13 <(printf '%s\n' "$antes") <(printf '%s\n' "$depois") | sort -V)"
+    if [ "$ORDEM_DE_DEFINICAO" = "1" ]; then
+        novas="$(grep -oE '^AC_[A-Za-z0-9_]+' "$arq")"
+    else
+        novas="$(comm -13 <(printf '%s\n' "$antes") <(printf '%s\n' "$depois") | sort -V)"
+    fi
     while IFS= read -r f; do
         if [ -n "$f" ]; then FUNCOES+=("$f"); GRUPOS[$f]="$GRUPO_ARQUIVO"; fi
     done <<< "$novas"
