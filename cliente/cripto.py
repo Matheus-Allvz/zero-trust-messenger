@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519, x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 VERSAO_ARQUIVO = 1
@@ -343,3 +344,65 @@ def validar_pacote(pacote, id_esperado: str, raiz_pem, inter_pem, lcrs, agora) -
         raise _erro_pacote("revogado", "certificado do pacote revogado")
     verificar_assinaturas_pacote(pacote, folha)
     return corpo
+
+
+# --- envelope (TDD §5.3 e §7.1, passos 3-9) -------------------------------------------
+
+MAX_TEXTO = 8 * 1024  # bytes em UTF-8
+
+
+class ErroEnvelope(ValueError):
+    """Entrada inválida para montar o envelope (nada é cifrado nem enviado)."""
+
+
+def info_hkdf(de: str, para: str) -> bytes:
+    return f"mensageiro-v1|{de}|{para}".encode("utf-8")
+
+
+def derivar_chave_mensagem(segredo: bytes, sal: bytes, de: str, para: str) -> bytearray:
+    """HKDF-SHA256, sal do cabeçalho, info `mensageiro-v1|<de>|<para>`, 32 B, em bytearray (zerável)."""
+    return bytearray(HKDF(algorithm=hashes.SHA256(), length=32, salt=sal, info=info_hkdf(de, para)).derive(segredo))
+
+
+def montar_envelope(de: str, para: str, texto: str, chaves_de: dict, pacote_para: dict,
+                    agora: dt.datetime) -> dict:
+    """Cifra e assina uma mensagem de `de` para `para` (o pacote do destinatário já foi validado).
+
+    Efêmera X25519 nova por envelope, descartada ao sair; HKDF-SHA256; AES-256-GCM com o cabeçalho
+    canônico como AAD; Ed25519 sobre `cab ‖ nonce ‖ cifrado`.
+    """
+    for nome in (de, para):
+        if not isinstance(nome, str) or not _ID_RE.fullmatch(nome):
+            raise ErroEnvelope("identificador inválido")
+    if not isinstance(texto, str):
+        raise ErroEnvelope("o texto deve ser texto")
+    try:
+        claro = texto.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ErroEnvelope("o texto não é UTF-8 válido") from None
+    if len(claro) > MAX_TEXTO:
+        raise ErroEnvelope("texto acima de 8 KiB")
+    pub_dest = x25519.X25519PublicKey.from_public_bytes(b64d(pacote_para["corpo"]["x25519_pub"]))
+
+    efemera = x25519.X25519PrivateKey.generate()          # nova a cada envio
+    sal = os.urandom(16)
+    chave = derivar_chave_mensagem(efemera.exchange(pub_dest), sal, de, para)
+    try:
+        cabecalho = {
+            "versao": 1,
+            "de": de,
+            "para": para,
+            "id": os.urandom(16).hex(),
+            "momento": int(agora.timestamp()),
+            "efemera_pub": b64e(_pub_bruta(efemera)),
+            "sal": b64e(sal),
+        }
+        cab = canonizar(cabecalho)
+        nonce = os.urandom(12)
+        cifrado = AESGCM(bytes(chave)).encrypt(nonce, claro, cab)
+        assinatura = chaves_de["ed25519"].sign(cab + nonce + cifrado)
+    finally:
+        for i in range(len(chave)):                         # melhor esforço (README: limite do Python)
+            chave[i] = 0
+        del efemera                                         # a privada da efêmera não sai desta função
+    return {"cabecalho": cabecalho, "nonce": b64e(nonce), "cifrado": b64e(cifrado), "assinatura": b64e(assinatura)}
