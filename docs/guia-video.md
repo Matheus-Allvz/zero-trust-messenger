@@ -1,5 +1,7 @@
 # Guia para gravar o vídeo de demonstração
 
+> Para gravar, use `docs/roteiro-simples.md`. Este guia detalhado fica como referência.
+
 Guia passo a passo para gravar o vídeo do Mensageiro Seguro (REQ-016, PDF §15). Todo comando aqui foi
 **executado de fato, em sequência, num clone limpo**, e está registrado em `docs/ensaio-video-log.md` (T-027). Nada
 foi acrescentado além do que está lá. As saídas mostradas são resumidas: números de série, impressões SHA-256,
