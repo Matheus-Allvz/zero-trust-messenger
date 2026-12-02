@@ -1,4 +1,4 @@
-"""CLI do Mensageiro Seguro (registrar, instalar-certificado, publicar, diretorio, enviar, receber, historico).
+"""CLI do Mensageiro Seguro (registrar, instalar-certificado, publicar, diretorio, enviar, receber, historico, atacar).
 
 Pasta do usuário: <MENSAGEIRO_DADOS>/<id> (padrão /dados/<id>), com `chaves.enc`, `csr.pem`,
 `certificado.pem`, `confianca/{raiz.pem,intermediaria.pem}` e `mensageiro.log`.
@@ -435,6 +435,13 @@ def cmd_historico(args) -> int:
     return 0
 
 
+# --- ataques (TDD §8) -----------------------------------------------------------------
+
+def cmd_atacar(args) -> int:
+    import ataques  # import tardio: ataques usa as funções de apoio deste módulo
+    return ataques.executar(args.cenario)
+
+
 # --- entrada --------------------------------------------------------------------------
 
 def montar_parser() -> argparse.ArgumentParser:
@@ -463,6 +470,9 @@ def montar_parser() -> argparse.ArgumentParser:
         s = sub.add_parser(nome, help=ajuda)
         s.add_argument("usuario")
         s.set_defaults(fn=fn)
+    s = sub.add_parser("atacar", help="simula um ataque como eva e mostra se foi BLOQUEADO")
+    s.add_argument("cenario", help="nome do cenário (um nome desconhecido lista os 10 válidos)")
+    s.set_defaults(fn=cmd_atacar)
     return p
 
 
