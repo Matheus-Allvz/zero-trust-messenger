@@ -5,21 +5,21 @@ recomece a gravação do passo 0. O que não aparece no vídeo não conta. Detal
 
 0. **Antes de gravar** (nesta ordem):
    - abra o Docker Desktop e espere ele ficar pronto;
+   - abra o **Git Bash** (não o PowerShell nem o CMD) na pasta `C:\Users\ACT\Documents\Personal\Criptorafia - Projeto Final`:
+     botão direito na pasta → "Open Git Bash here", ou digite `cd "/c/Users/ACT/Documents/Personal/Criptorafia - Projeto Final"`;
+   - nessa janela, rode `docker compose down -v`; depois `docker ps --format '{{.Names}} {{.Ports}}' | grep 8443`
+     não pode mostrar nada;
    - confirme que o `.env` do projeto já tem a sua matrícula (não abra o arquivo na gravação);
-   - feche pilhas antigas: no Git Bash, na pasta do projeto, rode `docker compose down -v`; depois
-     `docker ps --format '{{.Names}} {{.Ports}}' | grep 8443` não pode mostrar nada;
-   - aumente a fonte do terminal até ler de longe;
-   - comece a gravar a tela e o áudio.
+   - aumente a fonte do terminal até ler de longe.
 
-1. **Faça:** abra o Git Bash na pasta do projeto, cole e rode (digite a senha, que não aparece, e Enter):
+1. **Faça:** nesta mesma janela, **antes de começar a gravar**, cole e rode (digite uma senha qualquer, escolhida agora, a mesma para os três usuários; ela não aparece na tela; as senhas da AC e do proxy já estão no `.env`):
 ```bash
-read -rs MENSAGEIRO_SENHA; echo
-export MENSAGEIRO_SENHA MENSAGEIRO_SENHA_ALICE="$MENSAGEIRO_SENHA" MENSAGEIRO_SENHA_BRUNO="$MENSAGEIRO_SENHA"
-export MSYS_NO_PATHCONV=1
-cli() { docker compose exec -T -e MENSAGEIRO_SENHA -e MENSAGEIRO_SENHA_ALICE -e MENSAGEIRO_SENHA_BRUNO cliente python mensageiro.py "$@"; }
+source scripts/preparar_terminal.sh
 ```
-**Diga:** a senha entra por `read -rs`, sem aparecer; `cli` é o `mensageiro.py` dentro do contêiner `cliente`.
-**Espere ver:** o prompt volta sem erro.
+**Diga:** (nada ainda; este passo é de preparo, fora da gravação).
+**Espere ver:** `Terminal pronto: senha definida, cli disponível, caminhos sem conversão.`
+
+**Comece a gravar agora, no Bloco 1. Use a mesma janela até o fim; se abrir outra, repita o passo 1.**
 
 ### Bloco 1 — Apresentação
 
@@ -297,3 +297,9 @@ sed -n '/^def abrir_envelope/,$p' cliente/cripto.py
 Ao terminar: pare a gravação.
 Publique o vídeo no YouTube como **não listado**, no Google Drive ou no OneDrive, com permissão de visualização para quem tiver o link.
 Cole o link aqui: `______________________________`
+
+## Se der erro
+
+- Erro com `C:/Program Files/Git/...` no caminho: rode o passo 1 de novo, nesta janela.
+- `cli: command not found`: rode o passo 1 de novo, nesta janela.
+- Porta 8443 ocupada: rode `docker compose down -v` na pasta do projeto e repita o passo 4.
