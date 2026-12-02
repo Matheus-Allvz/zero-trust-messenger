@@ -77,16 +77,22 @@ AC_002_5_intermediaria_p256_ca_true_pathlen_0_emitida_pela_raiz() {
 
 AC_002_6_chave_da_raiz_so_nos_scripts_de_criacao() {
     # Nenhum script rotineiro (emissão, revogação, LCR...) pode usar a chave ou a senha da raiz.
-    local dir permitidos usados extras="" f
+    local dir f extras="" usa_raiz=0
     dir="$(dirname "${BASH_SOURCE[0]}")/../ac/scripts"
-    permitidos="criar_raiz.sh criar_intermediaria.sh"
-    usados="$(grep -lE 'raiz\.key|SENHA_RAIZ|raiz\.cnf' "$dir"/*.sh 2>/dev/null | xargs -n1 basename 2>/dev/null)"
-    for f in $usados; do
-        case " $permitidos " in *" $f "*) ;; *) extras="$extras $f";; esac
+    # Compara só NOMES de arquivo, num laço com aspas: o caminho do projeto pode ter espaços (a lista de
+    # nomes nunca é separada por espaço, nem passa por xargs).
+    for f in "$dir"/*.sh; do
+        [ -f "$f" ] || continue
+        grep -qE 'raiz\.key|SENHA_RAIZ|raiz\.cnf' "$f" || continue
+        case "$(basename "$f")" in
+            criar_raiz.sh) usa_raiz=1 ;;
+            criar_intermediaria.sh) ;;
+            *) extras="$extras $(basename "$f")" ;;
+        esac
     done
     [ -z "$extras" ] || { echo "scripts que usam a raiz além de criar_raiz/criar_intermediaria:$extras"; return 1; }
-    # E a raiz tem que de fato ser usada nos dois scripts de criação (o teste não pode passar vazio).
-    echo "$usados" | grep -qx "criar_raiz.sh" || { echo "criar_raiz.sh não referencia a chave da raiz?"; return 1; }
+    # E a raiz tem que de fato ser usada no script de criação (o teste não pode passar vazio).
+    [ "$usa_raiz" = 1 ] || { echo "criar_raiz.sh não referencia a chave da raiz?"; return 1; }
 }
 
 AC_002_7_chaves_da_raiz_e_da_intermediaria_cifradas() {
