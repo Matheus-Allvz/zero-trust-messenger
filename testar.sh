@@ -85,6 +85,12 @@ if [ "${#SELECIONADAS[@]}" -eq 0 ]; then
     exit 1
 fi
 
+# Execução completa: começa recriando a AC do zero (AC-015.1). Com --so não mexe no ambiente.
+if [ -z "$FILTRO" ]; then
+    grupo "Preparação"
+    teste "AC_015_1_recria_a_ac_do_zero_no_inicio" scripts/inicializar_pki.sh --recriar
+fi
+
 GRUPO_ATUAL=""
 for f in "${SELECIONADAS[@]}"; do
     if [ "${GRUPOS[$f]}" != "$GRUPO_ATUAL" ]; then
