@@ -1,4 +1,4 @@
-"""CLI do Mensageiro Seguro (registrar, instalar-certificado, publicar, diretorio, enviar).
+"""CLI do Mensageiro Seguro (registrar, instalar-certificado, publicar, diretorio, enviar, receber, historico).
 
 Pasta do usuário: <MENSAGEIRO_DADOS>/<id> (padrão /dados/<id>), com `chaves.enc`, `csr.pem`,
 `certificado.pem`, `confianca/{raiz.pem,intermediaria.pem}` e `mensageiro.log`.
@@ -7,6 +7,7 @@ Senha: variável MENSAGEIRO_SENHA; se ausente, `getpass`. Nenhuma chave privada 
 import argparse
 import datetime as dt
 import getpass
+import json
 import os
 import sys
 
@@ -299,6 +300,141 @@ def cmd_enviar(args) -> int:
     return 0
 
 
+# --- recebimento (TDD §7.2) -----------------------------------------------------------
+
+def _tela(texto: str) -> str:
+    """Texto vindo de outra pessoa: troca caracteres de controle (exceto \\n e \\t) para não mexer no terminal."""
+    return "".join(c if c in "\n\t" or (c.isprintable()) else f"\\u{ord(c):04x}" for c in texto)
+
+
+def _campo_log(v) -> str:
+    """Valor não confiável para o log: uma linha só, ASCII, limitado."""
+    return json.dumps(str(v), ensure_ascii=True)[:120]
+
+
+def _resolvedor(sessao, raiz_pem, inter_pem, agora):
+    """`resolver_pacote(de)`: busca o pacote do remetente e o valida (LCR, cadeia, validade, vínculo).
+
+    A LCR é baixada e validada uma vez por execução; se ela for inválida, todo remetente cai em `lcr`.
+    """
+    cache = {}
+    lcr = {}
+
+    def lcrs():
+        if "v" not in lcr:
+            try:
+                lcr["v"] = pki.validar_lcr(sessao.lcr(), raiz_pem, inter_pem, agora)
+            except pki.ErroPki as e:
+                lcr["v"] = e
+        if isinstance(lcr["v"], pki.ErroPki):
+            raise lcr["v"]
+        return lcr["v"]
+
+    def resolver(de):
+        if de not in cache:
+            try:
+                pacote = sessao.obter_pacote(de)
+            except rede.ErroRede as e:
+                if e.status != 404:
+                    raise
+                cache[de] = pki.ErroPki("pacote_ausente", "remetente sem pacote publicado")
+            else:
+                try:
+                    lista = lcrs()
+                    cripto.validar_pacote(pacote, de, raiz_pem, inter_pem, lista, agora)
+                    cache[de] = pacote
+                except pki.ErroPki as e:
+                    cache[de] = e
+        if isinstance(cache[de], pki.ErroPki):
+            raise cache[de]
+        return cache[de]
+
+    return resolver
+
+
+def processar_caixa(itens, usuario, chaves, estado, resolver, agora):
+    """Abre cada item de `GET /mensagens` (já em ordem). Devolve (resultados, armazenamento_ids).
+
+    Cada resultado é ("ok", id, de, momento, texto) ou ("descartada", MensagemDescartada, id_ou_None, de_ou_None).
+    Todo envelope processado (aceito ou descartado) entra em `armazenamento_ids` para ser apagado.
+    """
+    resultados, ids = [], []
+    for item in itens:
+        env = item.get("envelope") if isinstance(item, dict) else None
+        aid = item.get("armazenamento_id") if isinstance(item, dict) else None
+        if isinstance(aid, str):
+            ids.append(aid)
+        cab = env.get("cabecalho") if isinstance(env, dict) else None
+        id_msg = cab.get("id") if isinstance(cab, dict) else None
+        de = cab.get("de") if isinstance(cab, dict) else None
+        try:
+            texto = cripto.abrir_envelope(env, usuario, chaves, estado, resolver, agora)
+        except cripto.MensagemDescartada as d:
+            resultados.append(("descartada", d, id_msg, de))
+        else:
+            resultados.append(("ok", id_msg, de, cab["momento"], texto))
+    return resultados, ids
+
+
+def cmd_receber(args) -> int:
+    usuario = args.usuario
+    senha = _senha()
+    pasta, chaves, sessao = _sessao(usuario, senha)
+    estado = carregar_estado(pasta, usuario, senha)
+    raiz = _ler(os.path.join(pasta, "confianca", "raiz.pem"))
+    inter = _ler(os.path.join(pasta, "confianca", "intermediaria.pem"))
+    agora = _agora()
+    try:
+        itens = sessao.listar_mensagens()
+        resultados, ids = processar_caixa(itens, usuario, chaves, estado, _resolvedor(sessao, raiz, inter, agora),
+                                          agora)
+    except rede.ErroRede as e:
+        _log(pasta, f"receber {usuario}: servidor ({e.status} {e.codigo})")
+        raise ErroCli(f"o servidor recusou: {e.codigo}" if e.status else str(e.detalhe)) from None
+    if not itens:
+        print("nenhuma mensagem nova")
+        return 0
+    # estado primeiro, depois a limpeza do servidor: se algo cair no meio, o replay seria barrado pelo registro
+    salvar_estado(pasta, usuario, senha, estado)
+    aceitas = descartadas = 0
+    for r in resultados:
+        if r[0] == "ok":
+            aceitas += 1
+            _, id_msg, de, momento, texto = r
+            quando = dt.datetime.fromtimestamp(momento, dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+            print(f"[{quando}] {de}: {_tela(texto)}")
+            _log(pasta, f"receber {usuario}: aceita id {id_msg} de {de}")
+        else:
+            descartadas += 1
+            _, d, id_msg, de = r
+            print(f"mensagem descartada: {d.motivo}")
+            _log(pasta, f"receber {usuario}: descartada codigo={d.codigo} id={_campo_log(id_msg)} "
+                        f"de={_campo_log(de)} detalhe={_campo_log(d.detalhe)}")
+    falhas = 0
+    for aid in ids:
+        try:
+            sessao.apagar_mensagem(aid)
+        except rede.ErroRede as e:
+            if e.status != 404:
+                falhas += 1
+                _log(pasta, f"receber {usuario}: não apagou {_campo_log(aid)} ({e.status} {e.codigo})")
+    print(f"{aceitas} aceita(s), {descartadas} descartada(s)" + (f", {falhas} sem apagar no servidor" if falhas else ""))
+    return 0
+
+
+def cmd_historico(args) -> int:
+    usuario = args.usuario
+    senha = _senha()
+    pasta = _pasta(usuario)
+    estado = carregar_estado(pasta, usuario, senha)
+    if not estado["historico"]:
+        print("(histórico vazio)")
+    for h in estado["historico"]:
+        quando = dt.datetime.fromtimestamp(h["momento"], dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        print(f"[{quando}] {h['de']}: {_tela(h['texto'])}")
+    return 0
+
+
 # --- entrada --------------------------------------------------------------------------
 
 def montar_parser() -> argparse.ArgumentParser:
@@ -322,6 +458,11 @@ def montar_parser() -> argparse.ArgumentParser:
     s.add_argument("--aceitar-chave-nova", action="store_true",
                    help="confirma explicitamente a troca das chaves de um destinatário já fixado")
     s.set_defaults(fn=cmd_enviar)
+    for nome, ajuda, fn in (("receber", "abre e verifica a caixa de entrada", cmd_receber),
+                            ("historico", "mostra as mensagens guardadas (estado cifrado)", cmd_historico)):
+        s = sub.add_parser(nome, help=ajuda)
+        s.add_argument("usuario")
+        s.set_defaults(fn=fn)
     return p
 
 
@@ -339,7 +480,7 @@ def main(argv=None) -> int:
         print("interrompido", file=sys.stderr)
         return 130
     except Exception as e:  # sem traceback nem detalhe técnico para o usuário
-        quem = getattr(args, "id", None) or getattr(args, "como", None) or getattr(args, "de", None)
+        quem = getattr(args, "id", None) or getattr(args, "como", None) or getattr(args, "de", None) or getattr(args, "usuario", None)
         if quem and cripto._ID_RE.fullmatch(quem):
             # só o tipo e a mensagem (limitada): as exceções daqui não carregam chave, senha nem texto de mensagem
             _log(os.path.join(DIR_DADOS, quem), f"{args.comando}: erro inesperado {type(e).__name__}: {str(e)[:200]}")
