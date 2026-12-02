@@ -123,6 +123,15 @@ def _carregar(der: bytes, tipo):
     return chave
 
 
+def exportar_p256_cifrada(chave, senha: str) -> bytes:
+    """PKCS#8 PEM cifrado com a senha do usuário; só para a tmpfs do mTLS (ADR-007)."""
+    return chave.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(senha.encode("utf-8")),
+    )
+
+
 _TIPOS = {
     "p256": ec.EllipticCurvePrivateKey,
     "ed25519": ed25519.Ed25519PrivateKey,
