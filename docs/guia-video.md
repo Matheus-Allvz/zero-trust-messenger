@@ -111,7 +111,7 @@ $ ls
 $ head -30 docker-compose.yml
 ```
 
-- **Saída esperada:** `ls` lista `CONTRIBUTING.md  ac  cliente  docker-compose.yml  docs  proxy  scripts
+- **Saída esperada:** `ls` lista `CONTRIBUTING.md  README.md  ac  cliente  docker-compose.yml  docs  proxy  scripts
   servidor  testar.sh  testes`. O `head` mostra o cabeçalho (4 serviços na rede `mensageiro`; só o `proxy`
   publica porta) e os serviços; no `proxy`, `ports: "${PORTA_PROXY:-8443}:8443"` e `aliases: [mensageiro.lab]`; no
   `servidor`, `expose 8000`. Mostre o arquivo **inteiro** (rolando no editor, por exemplo), não só as 30 linhas.
@@ -195,27 +195,53 @@ $ docker compose exec -T ac sh -c 'grep -c "BEGIN X509 CRL" /pki/crl.pem'
 $ docker compose exec -T ac sh < b4_ac.sh
 ```
 
-- **Conteúdo do `b4_ac.sh`** (enviado ao `sh` do contêiner pela entrada padrão):
+- **Conteúdo do `b4_ac.sh`** (versão **filtrada**, enviada ao `sh` do contêiner pela entrada padrão). Os `grep`
+  deixam só o essencial: sem eles cada `s_client` despeja cerca de 100 linhas, ilegíveis no vídeo. O script
+  imprime um título `== N) ...` antes de cada passo.
 
 ```sh
 REQ='GET /saude HTTP/1.1\r\nHost: mensageiro.lab\r\nConnection: close\r\n\r\n'
-(printf "$REQ"; sleep 2) | openssl s_client -connect mensageiro.lab:8443 -servername mensageiro.lab -tls1_3 -CAfile /pki/raiz.pem -quiet -ign_eof
-printf '' | openssl s_client -connect mensageiro.lab:8443 -servername mensageiro.lab -CAfile /pki/raiz.pem          # versão e cadeia
-printf '' | openssl s_client -connect mensageiro.lab:8443 -servername mensageiro.lab -tls1_2 -CAfile /pki/raiz.pem # deve recusar
+SC="openssl s_client -connect mensageiro.lab:8443 -servername mensageiro.lab -CAfile /pki/raiz.pem"
+echo "== 1) sem certificado de cliente (esperado: HTTP 400)"
+(printf "$REQ"; sleep 2) | $SC -tls1_3 -quiet -ign_eof 2>&1 | grep -E "^depth=|HTTP/1.1|400 No required"
+echo "== 2) versao do TLS e cadeia do servidor (esperado: TLSv1.3, 3 niveis, Verification: OK)"
+printf '' | $SC 2>&1 | grep -E "^ *[0-9] s:|New, |Verification"
+echo "== 3) TLS 1.2 (esperado: recusado)"
+printf '' | $SC -tls1_2 2>&1 | grep -E "alert protocol version|New, "
 d=$(mktemp -d)
-openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout $d/u.key -out $d/u.csr -subj "/C=BR/O=Rede Cerrado Saude/CN=alice"
-/ac/scripts/emitir.sh usuario alice < $d/u.csr > $d/u.crt
-(printf "$REQ"; sleep 2) | openssl s_client -connect mensageiro.lab:8443 -servername mensageiro.lab -tls1_3 -CAfile /pki/raiz.pem -cert $d/u.crt -key $d/u.key -quiet -ign_eof
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout $d/u.key -out $d/u.csr -subj "/C=BR/O=Rede Cerrado Saude/CN=alice" 2>/dev/null
+/ac/scripts/emitir.sh usuario alice < $d/u.csr > $d/u.crt 2>/dev/null
+echo "== 4) com certificado de cliente (esperado: HTTP 200)"
+(printf "$REQ"; sleep 2) | $SC -tls1_3 -cert $d/u.crt -key $d/u.key -quiet -ign_eof 2>&1 | grep -E "HTTP/1.1|status"
 rm -rf $d
 ```
 
-- **Saída esperada, na ordem:**
-  1. sem certificado: cadeia de 3 níveis (`depth=2` AC Raiz, `depth=1` AC Intermediária, `depth=0`
-     `mensageiro.lab`), depois `HTTP/1.1 400 Bad Request`, `Server: nginx`, corpo `400 No required SSL
-     certificate was sent`;
-  2. versão e cadeia: `New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384`, `Verify return code: 0 (ok)`;
-  3. TLS 1.2: `tlsv1 alert protocol version` (alerta 70) e `New, (NONE), Cipher is (NONE)` (recusado);
-  4. com certificado: `HTTP/1.1 200 OK`, `Server: nginx`, corpo `{"status": "ok"}`.
+- **Saída esperada** (conferida executando este script numa pilha própria; cerca de 20 linhas ao todo):
+
+```
+== 1) sem certificado de cliente (esperado: HTTP 400)
+depth=2 ... CN = AC Raiz Mensageiro <matrícula>
+depth=1 ... CN = AC Intermediaria Mensageiro
+depth=0 ... CN = mensageiro.lab
+HTTP/1.1 400 Bad Request
+<head><title>400 No required SSL certificate was sent</title></head>
+== 2) versao do TLS e cadeia do servidor (esperado: TLSv1.3, 3 niveis, Verification: OK)
+ 0 s:... CN = mensageiro.lab
+ 1 s:... CN = AC Intermediaria Mensageiro
+Verification: OK
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+== 3) TLS 1.2 (esperado: recusado)
+<id>:error:0A00042E:SSL routines:ssl3_read_bytes:tlsv1 alert protocol version:...:SSL alert number 70
+New, (NONE), Cipher is (NONE)
+== 4) com certificado de cliente (esperado: HTTP 200)
+HTTP/1.1 200 OK
+{"status": "ok"}
+```
+
+  Pontos a mostrar: protocolo **TLSv1.3**; cadeia de **3 níveis** (a raiz `depth=2` é a âncora local; o servidor
+  envia a folha e a intermediária) com `Verification: OK`; **HTTP 400** sem certificado; **recusa do TLS 1.2**
+  (`New, (NONE)`); **HTTP 200** com certificado. O filtro esconde o cabeçalho `Server: nginx`; se quiser mostrá-lo,
+  troque o `grep` do passo 1 por `grep -E "^depth=|HTTP/1.1|Server:|400 No required"`.
 - **Narrar:** o handshake TLS 1.3 completa e o nginx responde **400** a quem não apresenta certificado (isso
   conta como recusado); só TLS 1.3 é aceito; a cadeia tem três níveis; o certificado do passo 4 é **temporário**
   de "alice", emitido só para esta prova e descartado no `rm -rf` (o registro de verdade é o bloco 5); o
@@ -444,6 +470,10 @@ $ sed -n 475,539p cliente/cripto.py
 - [ ] Nenhum trecho montado de execuções diferentes (AC-016.3).
 - [ ] Matrícula dita no bloco 1; nenhuma matrícula, senha ou chave escrita em arquivo do repositório.
 - [ ] `openssl x509 -text` de um certificado de usuário aparece no vídeo (AC-016.6).
+- [ ] **A pessoa confere** (não verificadas pelo ensaio): (a) a senha é digitada por `read -rs`, sem aparecer na
+      tela; (b) o `.env` tem a **matrícula real**, e não o valor provisório; (c) o tempo do `docker compose up -d
+      --build` **sem cache** de imagens; (d) os comandos `docker compose ...` no PowerShell (os scripts `.sh`
+      exigem Git Bash ou WSL); (e) a gravação em si e a duração final de 10 a 15 minutos.
 - [ ] Vídeo publicado como YouTube não listado, Google Drive ou OneDrive, com permissão de visualização; link
       conferido em janela anônima e colado no campo **Link do vídeo** acima e na entrega (AC-016.14, AC-017.7).
 
