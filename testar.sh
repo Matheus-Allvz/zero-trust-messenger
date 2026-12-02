@@ -2,6 +2,7 @@
 # Harness de testes do Mensageiro Seguro.
 #   ./testar.sh                 roda todos os testes de testes/*.sh
 #   ./testar.sh --so AC_001_1   roda só as funções cujo nome começa com o prefixo
+#   ./testar.sh --so AC_015_7   clone limpo do repositório, numa segunda pilha isolada (só com --so)
 # Cada teste imprime OK ou FALHOU; no fim imprime "N/M testes aprovados".
 # Sai com código != 0 se algum teste falhar ou se o filtro não achar nenhum teste.
 set -u
@@ -70,12 +71,14 @@ grupo() { echo; echo "== $1 =="; }
 # vem antes do último cenário) declara ORDEM_DE_DEFINICAO=1 e roda na ordem em que as funções aparecem nele.
 FUNCOES=()
 declare -A GRUPOS=()
+declare -A SO_FILTRADO=()   # testes que só rodam com --so (ex.: clone limpo, que sobe uma segunda pilha)
 for arq in "$RAIZ"/testes/*.sh; do
     [ -f "$arq" ] || continue
     antes="$(declare -F | awk '{print $3}' | grep '^AC_' | sort)"
     # shellcheck disable=SC1090
     GRUPO_ARQUIVO=""
     ORDEM_DE_DEFINICAO=0
+    SO_POR_FILTRO=0
     source "$arq"
     depois="$(declare -F | awk '{print $3}' | grep '^AC_' | sort)"
     if [ "$ORDEM_DE_DEFINICAO" = "1" ]; then
@@ -84,13 +87,18 @@ for arq in "$RAIZ"/testes/*.sh; do
         novas="$(comm -13 <(printf '%s\n' "$antes") <(printf '%s\n' "$depois") | sort -V)"
     fi
     while IFS= read -r f; do
-        if [ -n "$f" ]; then FUNCOES+=("$f"); GRUPOS[$f]="$GRUPO_ARQUIVO"; fi
+        if [ -n "$f" ]; then
+            FUNCOES+=("$f"); GRUPOS[$f]="$GRUPO_ARQUIVO"
+            [ "$SO_POR_FILTRO" = "1" ] && SO_FILTRADO[$f]=1
+        fi
     done <<< "$novas"
 done
 
 SELECIONADAS=()
 for f in "${FUNCOES[@]}"; do
     # Prefixo exato por bloco: AC_001_1 casa AC_001_1_... mas não AC_001_10_...
+    # Teste marcado SO_POR_FILTRO=1 não entra na execução completa (só com --so <prefixo>).
+    if [ -z "$FILTRO" ] && [ -n "${SO_FILTRADO[$f]:-}" ]; then continue; fi
     if [ -z "$FILTRO" ] || [ "$f" = "$FILTRO" ] || [[ "$f" == "${FILTRO}_"* ]]; then
         SELECIONADAS+=("$f")
     fi
