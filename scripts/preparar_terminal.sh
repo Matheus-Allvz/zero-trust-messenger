@@ -3,7 +3,8 @@
 #   source scripts/preparar_terminal.sh
 # Faz quatro coisas, nesta janela (por isso precisa ser `source`; com `bash ...` nada fica definido):
 #   1. confere que a pasta atual é a do projeto (onde está o docker-compose.yml);
-#   2. exporta MSYS_NO_PATHCONV=1 (o Git Bash não converte /pki/... em C:/Program Files/Git/pki/...);
+#   2. exporta MSYS_NO_PATHCONV=1 (o Git Bash não converte /pki/... em C:/Program Files/Git/pki/...) e
+#      DOCKER_CLI_HINTS=false (o Docker Desktop não mostra dicas como "What's next" no meio da gravação);
 #   3. pede a senha, sem eco, e a exporta em MENSAGEIRO_SENHA, MENSAGEIRO_SENHA_ALICE e MENSAGEIRO_SENHA_BRUNO
 #      (a mesma para os três usuários; a senha nunca é escrita em arquivo nem na linha de comando);
 #   4. define a função `cli` (o mensageiro.py dentro do contêiner `cliente`).
@@ -25,6 +26,7 @@ fi
 unset _pt_raiz
 
 export MSYS_NO_PATHCONV=1
+export DOCKER_CLI_HINTS=false
 
 read -rsp "Senha para alice, bruno e eva (escolha agora; não aparece na tela): " MENSAGEIRO_SENHA
 echo
