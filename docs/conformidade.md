@@ -6,8 +6,9 @@ Para cada item do enunciado do Projeto Final: a evidência (teste ou AC, comando
 ## Como ler e como repetir
 
 - **Fonte dos itens:** `docs/visao-geral.md` §1.3, §1.4 e §2.2 a §2.4, que reproduz o enunciado (PDF §3 a §17). O PDF foi lido por
-  extração de texto e algumas tabelas foram reconstruídas (p. 2–3, 12, 15–16 e 18). **Pendente — a pessoa confere visualmente
-  essas tabelas contra o PDF**; se alguma linha mudar, a matriz muda junto.
+  extração de texto e algumas tabelas foram reconstruídas (p. 2–3, 12, 15–16 e 18). As das p. 2–3, 15–16 e 18 foram **conferidas
+  visualmente pela pessoa em 2026-12-01, sem correção**. **A p. 12 continua pendente de conferência visual**; se alguma
+  linha mudar, a matriz muda junto.
 - **Nomes de teste:** `AC_NNN_M` é o prefixo de um teste do `testar.sh` (`./testar.sh --so AC_005_5` roda só ele; `[unit]` indica
   teste `pytest`). `T-0xx` é a tarefa. Os testes e2e rodam com a pilha no ar.
 - **Execução de referência (clone limpo, `docs/validacao-clone-limpo.md`, commit `6f5bb6b`):** `./testar.sh` → **93/93 testes
@@ -211,7 +212,7 @@ Cada linha confere se o bloco tem comando próprio, executável e ensaiado. A gr
 | V13 | Captura de tela com narração, sem precisar aparecer na câmera; terminal em fonte legível | roteiro e narração por bloco no guia | PENDENTE — a pessoa grava |
 | V14 | Matrícula dita no vídeo e não escrita em arquivo versionado | `docs/guia-video.md` só diz "dizer a matrícula"; varredura do repositório e do histórico sem a matrícula (`docs/validacao-clone-limpo.md`) | OK |
 | V15 | Pontos do roteiro ainda não verificados (tempo do `up --build` sem cache; comandos no PowerShell; senha digitada com teclado; matrícula real no `.env`) | listados em `docs/validacao-clone-limpo.md` (G2, G3, G5, G6) | PENDENTE — a pessoa confere ao ensaiar |
-| V16 | Bloco 4 do guia reproduz o que foi executado | ver "Ressalvas": o `b4_ac.sh` do guia não tem os filtros usados no ensaio e imprime saída muito mais longa que a descrita | PENDENTE — correção do guia (ver Ressalvas) |
+| V16 | Bloco 4 do guia reproduz o que foi executado | C-026: o `b4_ac.sh` do guia ganhou os filtros (`grep`) e foi executado numa pilha própria; a saída ficou em cerca de 20 linhas e mostra TLSv1.3, cadeia de 3 níveis com `Verification: OK`, HTTP 400 sem certificado, recusa do TLS 1.2 e HTTP 200 com certificado | OK |
 
 ## Entregáveis (§16)
 
@@ -229,28 +230,27 @@ Cada linha confere se o bloco tem comando próprio, executável e ensaiado. A gr
 |---|---|---|---|
 | G1 | Toda operação criptográfica usa bibliotecas consolidadas (`cryptography`, OpenSSL); nada de algoritmo à mão | `[unit]` `test_AC_018_4_codigo_do_cliente_so_importa_cryptography_e_biblioteca_padrao` (varredura estática de importações; reprova outras bibliotecas e `hashlib` fora de SHA-2), `test_AC_018_4_requirements_do_cliente_sem_outra_biblioteca_de_criptografia`; o servidor não faz criptografia (`AC_018_6`); a AC usa o OpenSSL | OK |
 | G2 | Recomenda-se `pytest` para as funções de `cripto.py` | E8.7 (222 testes) | OK |
-| G4 | Esta matriz coincide com o PDF (os itens vêm de `docs/visao-geral.md`, que reconstruiu as tabelas das p. 2–3, 12, 15–16 e 18 a partir do texto extraído) | `docs/visao-geral.md` | PENDENTE — a pessoa confere as tabelas visualmente contra o PDF |
+| G4 | Esta matriz coincide com o PDF nas tabelas das p. 2–3, 15–16 e 18 (os itens vêm de `docs/visao-geral.md`, que as reconstruiu a partir do texto extraído) | `docs/visao-geral.md` | OK — conferido pela pessoa em 2026-12-01 |
+| G4a | Idem, para a tabela da p. 12 | `docs/visao-geral.md` | PENDENTE — a pessoa confere a p. 12 visualmente contra o PDF |
 | G3 | O que não aparece no vídeo não conta como entregue | `docs/guia-video.md` cobre os 10 blocos, cada um com o comando que o mostra; depende da gravação (V11 a V13 e D5) | PENDENTE — a pessoa grava e confere o checklist final do guia |
 
 ## Resumo
 
 | Status | Itens |
 |---|---|
-| OK | 125 |
-| PENDENTE | 8 (V11, V12, V13, V15, V16, D5, G3 e G4) |
-| Total de itens | 133 |
+| OK | 127 |
+| PENDENTE | 7 (V11, V12, V13, V15, D5, G3 e G4a) |
+| Total de itens | 134 |
 | FALHOU | 0 |
 
-Os itens `PENDENTE` dependem da gravação e da publicação do vídeo, de conferências que só a pessoa pode fazer (PDF, PowerShell,
-matrícula real, digitação da senha) ou de uma correção de documentação (V16). Nenhum item `FALHOU`.
+Os itens `PENDENTE` dependem da gravação e da publicação do vídeo, de conferências que só a pessoa pode fazer (p. 12 do PDF,
+PowerShell, matrícula real, digitação da senha). Nenhum item `FALHOU`.
 
 ## Ressalvas (fora da matriz)
 
-- **Guia do bloco 4 (V16, achado na T-025):** o `b4_ac.sh` publicado em `docs/guia-video.md` e em `docs/ensaio-video-log.md` não
-  traz os filtros (`grep`, `head`) que o ensaio realmente usou; rodado como está, o `s_client` imprime cerca de 100 linhas a mais
-  (certificado PEM, parâmetros do handshake, sessão) e a página HTML de erro. O conteúdo esperado aparece. **Requer uma tarefa de
-  correção do guia/log** (dono: Cometa, para o guia; Mercúrio, para o log); pedida ao Maestro no resumo desta tarefa, porque
-  a matriz não pode declarar `FALHOU` sem tarefa aberta e este item é de documentação, não de código.
+- **Guia do bloco 4 (V16, achado na T-025) — corrigido na C-026:** o `b4_ac.sh` do guia passou a ter os filtros (`grep`) e
+  foi executado de verdade; o `docs/ensaio-video-log.md` (dono: Mercúrio) mantém o script sem filtros, e o guia é a versão
+  a seguir na gravação.
 - **Comando de ensaio vs. `curl`:** o enunciado fala em `curl` com certificado de cliente; os testes e o roteiro usam
   `openssl s_client` dentro do `ac` (E3.9). O `curl` sem certificado foi executado do hospedeiro e deu HTTP 400.
 - **E3.12:** a prova de que a chave do `proxy` é cifrada foi feita à mão e é repetível, mas não está num teste automatizado.
