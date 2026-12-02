@@ -24,6 +24,12 @@ em_execucao ac || { echo "erro: o serviço ac não está em execução (docker c
 docker compose exec -T ac sh -c '[ -n "${SENHA_RAIZ:-}" ] && [ -n "${SENHA_INTERMEDIARIA:-}" ]' \
     || { echo "erro: as senhas da AC estão vazias no serviço ac: rode scripts/gerar_env.sh e depois docker compose up -d." >&2; exit 1; }
 
+# O proxy precisa estar no ar para o volume dele ser limpo e para gerar o CSR; se não estiver, sobe.
+if ! em_execucao proxy; then
+    echo "== subindo o proxy (docker compose up -d proxy)" >&2
+    docker compose up -d proxy > /dev/null 2>&1 || echo "aviso: não consegui subir o proxy." >&2
+fi
+
 if [ "$RECRIAR" -eq 1 ]; then
     echo "== apagando o conteúdo dos volumes (a AC será recriada do zero)" >&2
     docker compose exec -T ac sh -c 'find /ac/dados /pki -mindepth 1 -delete'
@@ -48,11 +54,18 @@ echo "PKI pronta: raiz com $SERIAL_RAIZ" >&2
 
 # O proxy gera chave cifrada e CSR do servidor na primeira partida (T-009); reiniciá-lo após --recriar
 # faz ele gerar de novo. Depois, a AC emite e o fullchain.pem volta para o volume dele.
+# Só reinicia o proxy depois de --recriar (o nginx pode estar rodando com a chave antiga e precisa refazê-la).
+# Sem --recriar o proxy que está esperando o certificado não é tocado: reiniciá-lo no meio da geração da chave
+# era uma das janelas da corrida da primeira subida; ele mesmo mantém chave e CSR coerentes.
 if em_execucao proxy; then
     if [ "$RECRIAR" -eq 1 ] || ! docker compose exec -T proxy test -s /proxy/dados/fullchain.pem 2>/dev/null; then
-        echo "== reiniciando o proxy e emitindo o certificado do servidor" >&2
-        docker compose restart proxy > /dev/null 2>&1
-        if ESPERA_CSR="${ESPERA_CSR:-20}" scripts/emitir_servidor.sh; then :
+        if [ "$RECRIAR" -eq 1 ]; then
+            echo "== reiniciando o proxy (chave e CSR novos) e emitindo o certificado do servidor" >&2
+            docker compose restart proxy > /dev/null 2>&1
+        else
+            echo "== emitindo o certificado do servidor" >&2
+        fi
+        if ESPERA_CSR="${ESPERA_CSR:-30}" scripts/emitir_servidor.sh; then :
         else
             echo "aviso: o certificado do servidor não foi emitido (o proxy ainda não gerou o CSR?). Quando ele gerar, rode scripts/emitir_servidor.sh." >&2
         fi
