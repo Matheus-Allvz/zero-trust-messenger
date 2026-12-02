@@ -388,21 +388,15 @@ AC_015_1_inicializar_pki_recriar_roda_duas_vezes_e_a_raiz_muda() {
 
 AC_015_1_emitir_servidor_entrega_fullchain_valido_ao_proxy() {
     _pki_pronta || return 1
-    local criado=0 r
-    # Enquanto o proxy não gera o CSR sozinho (T-009), este teste faz o papel dele: CSR com CN mensageiro.lab.
-    if ! docker compose exec -T proxy test -s /proxy/dados/servidor.csr 2>/dev/null; then
-        criado=1
-        MSYS_NO_PATHCONV=1 docker compose exec -T proxy sh -c 'openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /tmp/teste_servidor.k -out /proxy/dados/servidor.csr -subj "/C=BR/O=Rede Cerrado Saude/CN=mensageiro.lab" 2>/dev/null' \
-            || { echo "não consegui gerar o CSR de teste no proxy"; return 1; }
-    fi
-    ESPERA_CSR=6 scripts/emitir_servidor.sh >/dev/null 2>&1 || { echo "scripts/emitir_servidor.sh falhou"; return 1; }
+    local r
+    # Usa o CSR que o próprio proxy gera (T-009). Este teste NÃO escreve nada no volume do proxy: um CSR de
+    # teste ali podia disputar o arquivo com o entrypoint e gerar um fullchain de outra chave (corrida da
+    # primeira subida). Se o proxy ainda não gerou o CSR, o emitir_servidor.sh espera por ele.
+    ESPERA_CSR=30 scripts/emitir_servidor.sh >/dev/null 2>&1 || { echo "scripts/emitir_servidor.sh falhou"; return 1; }
     r="$(MSYS_NO_PATHCONV=1 docker compose exec -T proxy sh -c '
         n=$(grep -c "BEGIN CERTIFICATE" /proxy/dados/fullchain.pem); echo "certs=$n"
         openssl verify -CAfile /pki/raiz.pem -untrusted /pki/intermediaria.pem /proxy/dados/fullchain.pem | sed "s/.*: /verify=/"
         openssl x509 -in /proxy/dados/fullchain.pem -noout -ext subjectAltName | grep -o "DNS:mensageiro.lab" | head -1' | tr -d '\r')"
-    if [ "$criado" = 1 ]; then
-        MSYS_NO_PATHCONV=1 docker compose exec -T proxy sh -c 'rm -f /tmp/teste_servidor.k /proxy/dados/servidor.csr /proxy/dados/fullchain.pem' >/dev/null 2>&1
-    fi
     echo "$r" | grep -q "^certs=2$" || { echo "fullchain.pem deveria ter 2 certificados (servidor + intermediária): $r"; return 1; }
     echo "$r" | grep -q "^verify=OK$" || { echo "fullchain.pem não verifica contra a raiz: $r"; return 1; }
     echo "$r" | grep -q "DNS:mensageiro.lab" || { echo "certificado do servidor sem SAN DNS:mensageiro.lab: $r"; return 1; }
