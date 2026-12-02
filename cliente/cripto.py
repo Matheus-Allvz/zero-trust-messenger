@@ -406,3 +406,134 @@ def montar_envelope(de: str, para: str, texto: str, chaves_de: dict, pacote_para
             chave[i] = 0
         del efemera                                         # a privada da efêmera não sai desta função
     return {"cabecalho": cabecalho, "nonce": b64e(nonce), "cifrado": b64e(cifrado), "assinatura": b64e(assinatura)}
+
+
+# --- recebimento (TDD §7.2) -----------------------------------------------------------
+
+JANELA_PASSADO = dt.timedelta(days=7)
+JANELA_FUTURO = dt.timedelta(minutes=5)
+_HEX32 = re.compile(r"[0-9a-f]{32}")
+_CAMPOS_ENVELOPE = {"cabecalho", "nonce", "cifrado", "assinatura"}
+_CAMPOS_CABECALHO = {"versao", "de", "para", "id", "momento", "efemera_pub", "sal"}
+
+# subcausa mostrada ao usuário para cada causa de `pki.ErroPki` (verificação 2)
+_SUBCAUSA = {
+    "pacote_ausente": "busca",
+    "lcr_ilegivel": "lcr", "lcr_vencida": "lcr", "lcr_futura": "lcr", "lcr_assinatura_invalida": "lcr",
+    "lcr_emissor_desconhecido": "lcr", "lcr_incompleta": "lcr", "revogado": "lcr",
+    "expirado": "validade", "ainda_nao_valido": "validade",
+    "assinatura_ed25519_invalida": "vinculo", "assinatura_p256_invalida": "vinculo", "vinculo_invalido": "vinculo",
+    "id_diferente": "vinculo", "pacote_malformado": "vinculo",
+}
+
+
+class MensagemDescartada(Exception):
+    """Mensagem descartada por uma das verificações.
+
+    `codigo` é o código da tabela do §7.2, `motivo` o texto mostrado ao usuário e `detalhe` o
+    detalhe técnico (só para o log; nunca texto de mensagem nem chave).
+    """
+
+    def __init__(self, codigo: str, motivo: str, detalhe: str = ""):
+        super().__init__(motivo)
+        self.codigo = codigo
+        self.motivo = motivo
+        self.detalhe = detalhe
+
+
+def _inteiro(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def validar_forma_envelope(env) -> tuple:
+    """Verificação 0: campos exatos, tipos e tamanhos. Devolve (cabecalho, nonce, cifrado, assinatura) em bytes."""
+    try:
+        if not isinstance(env, dict) or set(env) != _CAMPOS_ENVELOPE:
+            raise ValueError("campos do envelope")
+        c = env["cabecalho"]
+        if not isinstance(c, dict) or set(c) != _CAMPOS_CABECALHO:
+            raise ValueError("campos do cabeçalho")
+        if not _inteiro(c["versao"]) or c["versao"] != 1:
+            raise ValueError("versão")
+        for k in ("de", "para"):
+            if not isinstance(c[k], str) or not _ID_RE.fullmatch(c[k]):
+                raise ValueError(k)
+        if not isinstance(c["id"], str) or not _HEX32.fullmatch(c["id"]):
+            raise ValueError("id")
+        if not _inteiro(c["momento"]) or c["momento"] < 0:
+            raise ValueError("momento")
+        if len(b64d(c["efemera_pub"])) != 32 or len(b64d(c["sal"])) != 16:
+            raise ValueError("efêmera ou sal")
+        nonce, cifrado, assinatura = b64d(env["nonce"]), b64d(env["cifrado"]), b64d(env["assinatura"])
+        if len(nonce) != 12 or len(assinatura) != 64 or not 16 <= len(cifrado) <= MAX_TEXTO + 16:
+            raise ValueError("tamanhos")
+    except (ValueError, TypeError, KeyError) as e:
+        raise MensagemDescartada("malformado", "mensagem malformada", f"forma inválida: {e}") from None
+    return c, nonce, cifrado, assinatura
+
+
+def abrir_envelope(env, usuario: str, chaves: dict, estado: dict, resolver_pacote, agora: dt.datetime) -> str:
+    """Executa as verificações 0 a 6, nesta ordem; a primeira falha levanta `MensagemDescartada`.
+
+    `resolver_pacote(de)` busca o pacote do remetente e o valida por inteiro (LCR, cadeia, validade, EKU,
+    CN = id, assinaturas e vínculo), levantando `pki.ErroPki`; a chave fixada é decidida aqui.
+    Só quando as 6 passam o `estado` é alterado (id recebido, fixação do primeiro contato, histórico).
+    """
+    import pki
+
+    # 0. forma
+    cab, nonce, cifrado, assinatura = validar_forma_envelope(env)
+    de, id_msg = cab["de"], cab["id"]
+    # 1. destinatário
+    if cab["para"] != usuario:
+        raise MensagemDescartada("destinatario_nao_confere", "destinatário não confere",
+                                 f"para={cab['para']!r}, usuário={usuario!r}")
+    # 2. pacote do remetente: busca, LCR, cadeia, validade, vínculo e chave fixada
+    def pacote_invalido(sub, detalhe):
+        return MensagemDescartada("pacote_remetente_invalido", f"pacote do remetente inválido ({sub})", detalhe)
+
+    try:
+        pacote = resolver_pacote(de)
+    except pki.ErroPki as e:
+        raise pacote_invalido(_SUBCAUSA.get(e.causa, "cadeia"), f"{e.causa}: {e.detalhe}") from None
+    corpo = pacote["corpo"]
+    imp = impressao(pacote)
+    fixada = estado["fixados"].get(de)
+    if fixada is not None and fixada != imp:
+        raise pacote_invalido("chave_alterada", f"impressão fixada {fixada} difere da atual {imp}")
+    # 3. assinatura Ed25519 sobre cab ‖ nonce ‖ cifrado, ANTES de decifrar
+    try:
+        ed25519.Ed25519PublicKey.from_public_bytes(b64d(corpo["ed25519_pub"])).verify(
+            assinatura, canonizar(cab) + nonce + cifrado)
+    except (InvalidSignature, ValueError):
+        raise MensagemDescartada("assinatura_invalida", "assinatura inválida",
+                                 "Ed25519 não confere com a chave do pacote do remetente") from None
+    # 4. janela de tempo
+    try:
+        momento = dt.datetime.fromtimestamp(cab["momento"], dt.timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        momento = None  # carimbo absurdo: fora da janela
+    if momento is None or momento < agora - JANELA_PASSADO or momento > agora + JANELA_FUTURO:
+        raise MensagemDescartada("fora_da_janela", "mensagem fora da janela de tempo",
+                                 f"momento={cab['momento']}, agora={int(agora.timestamp())}")
+    # 5. repetição
+    if id_msg in estado["ids_recebidos"]:
+        raise MensagemDescartada("mensagem_repetida", "mensagem repetida", f"id {id_msg} já registrado")
+    # 6. decifragem (AAD = cabeçalho canônico); a chave derivada é zerada ao fim
+    chave = None
+    try:
+        efemera = x25519.X25519PublicKey.from_public_bytes(b64d(cab["efemera_pub"]))
+        chave = derivar_chave_mensagem(chaves["x25519"].exchange(efemera), b64d(cab["sal"]), de, usuario)
+        texto = AESGCM(bytes(chave)).decrypt(nonce, cifrado, canonizar(cab)).decode("utf-8")
+    except (InvalidTag, ValueError):
+        raise MensagemDescartada("decifragem_falhou", "não foi possível decifrar",
+                                 "AES-GCM não autenticou (ou texto não é UTF-8)") from None
+    finally:
+        if chave is not None:
+            for i in range(len(chave)):                     # melhor esforço (AC-012.3)
+                chave[i] = 0
+    # aceita: só agora o estado muda
+    estado["ids_recebidos"].append(id_msg)
+    estado["fixados"].setdefault(de, imp)
+    estado["historico"].append({"id": id_msg, "de": de, "momento": cab["momento"], "texto": texto})
+    return texto
