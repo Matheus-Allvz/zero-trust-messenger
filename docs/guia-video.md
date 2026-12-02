@@ -34,6 +34,9 @@ Drive ou OneDrive. Confira abrindo o link numa janela anônima antes de entregar
 
 ## Preparação antes de gravar
 
+**Atalho:** no Git Bash, na pasta do projeto, `source scripts/preparar_terminal.sh` faz a preparação do terminal (caminhos sem
+conversão, senha e função `cli`) de uma vez e termina com a linha "Terminal pronto". Use a mesma janela até o fim.
+
 Feita uma vez, fora da gravação, e repetida a cada nova tentativa.
 
 **Pré-requisitos no Windows** (ambiente do ensaio: Windows 11, Docker 29.7.2 com Docker Desktop, `docker compose`
