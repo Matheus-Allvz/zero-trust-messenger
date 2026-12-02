@@ -165,7 +165,7 @@ docker compose exec -T cliente sh -c 'cat /simulacao/servidor/caixas/bruno/*.jso
 docker compose exec -T cliente grep -rlF "reuniao" /simulacao/servidor ; echo "código do grep: $?"
 ```
 **Diga:** procuro o texto da mensagem em todo o servidor e não acho.
-**Espere ver:** `código do grep: 1`.
+**Espere ver:** `código do grep: 1` (código 1 = texto não encontrado, é o resultado esperado).
 
 19. **Faça:** cole e rode:
 ```bash
