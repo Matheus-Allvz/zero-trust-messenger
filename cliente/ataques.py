@@ -101,10 +101,15 @@ def _contexto_com_cadeia(raiz_pem: str, cadeia: bytes, chave_p256, senha: str) -
 
 
 def _cadeia_de_excecoes(e):
-    vistos = []
-    while e is not None and e not in vistos:
-        vistos.append(e)
-        e = e.__cause__ or e.__context__
+    """A exceção e as que ela embrulha (__cause__/__context__, `.reason` do urllib3 e exceções em args)."""
+    vistos, pendentes = [], [e]
+    while pendentes:
+        x = pendentes.pop()
+        if x is None or not isinstance(x, BaseException) or any(x is v for v in vistos):
+            continue
+        vistos.append(x)
+        pendentes += [x.__cause__, x.__context__, getattr(x, "reason", None)]
+        pendentes += [a for a in x.args if isinstance(a, BaseException)]
     return vistos
 
 
@@ -112,6 +117,17 @@ def _inalcancavel(e) -> bool:
     texto = " ".join(repr(x) for x in _cadeia_de_excecoes(e))
     return any(s in texto for s in ("NewConnectionError", "NameResolutionError", "Failed to resolve",
                                     "Connection refused", "ConnectTimeout", "Name or service not known"))
+
+
+def _cliente_nao_validou(e) -> bool:
+    """Falha do PRÓPRIO cliente ao validar o certificado do proxy (raiz errada, nome que não confere).
+
+    Não é recusa do proxy: o ataque nem chegou a ser apresentado (evita BLOQUEADO falso)."""
+    cadeia = _cadeia_de_excecoes(e)
+    texto = " ".join(repr(x) for x in cadeia)
+    return (any(isinstance(x, ssl.SSLCertVerificationError) for x in cadeia)
+            or any(s in texto for s in ("CERTIFICATE_VERIFY_FAILED", "certificate verify failed",
+                                        "Hostname mismatch")))
 
 
 def sondar_proxy(contexto: ssl.SSLContext, raiz_pem: str):
@@ -125,13 +141,13 @@ def sondar_proxy(contexto: ssl.SSLContext, raiz_pem: str):
     s.mount("https://", rede._Adaptador(contexto))
     try:
         r = s.get(rede.URL_PADRAO + "/saude", timeout=rede.TIMEOUT, allow_redirects=False)
-    except requests.exceptions.SSLError as e:
+    except requests.exceptions.ConnectionError as e:  # inclui SSLError
         if _inalcancavel(e):
             return "inalcancavel", "proxy inalcançável; o ataque não foi testado"
-        return "recusado", f"erro/alerta TLS no handshake ({type(e).__name__})"
-    except requests.exceptions.ConnectionError as e:
-        if _inalcancavel(e):
-            return "inalcancavel", "proxy inalcançável; o ataque não foi testado"
+        if _cliente_nao_validou(e):
+            return "inalcancavel", "o cliente não validou o certificado do proxy; o ataque não foi testado"
+        if isinstance(e, requests.exceptions.SSLError):
+            return "recusado", f"erro/alerta TLS no handshake ({type(e).__name__})"
         return "recusado", "o proxy encerrou a conexão"
     except requests.exceptions.RequestException as e:
         return "inalcancavel", f"erro de rede sem resposta do proxy ({type(e).__name__})"
@@ -162,6 +178,8 @@ def ataque_sem_certificado() -> Resultado:
     estado, texto = sondar_proxy(_contexto_sem_certificado(raiz), raiz)
     if estado == "recusado":
         return bloqueado(f"o proxy recusou a conexão sem certificado de cliente: {texto}")
+    if estado == "inalcancavel":
+        return falhou(texto)
     return falhou(f"conexão sem certificado de cliente não foi recusada: {texto}")
 
 
@@ -212,6 +230,8 @@ def ataque_ac_falsa() -> Resultado:
     if estado == "recusado":
         return bloqueado(f"o proxy recusou o certificado 'alice' emitido por AC falsa "
                          f"(mesmos nomes da AC real, outra chave): {texto}")
+    if estado == "inalcancavel":
+        return falhou(texto)
     return falhou(f"certificado de AC falsa não foi recusado: {texto}")
 
 
@@ -340,7 +360,10 @@ def _gravar_item(caminho: str, registro: dict) -> None:
 
 
 class _Limpeza:
-    """Arquivos criados no volume e `estado.enc` das vítimas: tudo volta ao que era no fim."""
+    """Arquivos criados no volume e `estado.enc` das vítimas: tudo volta ao que era no fim.
+
+    O estado é restaurado regravando o conteúdo de antes: uma mudança feita por outro processo
+    durante o cenário se perde (aceitável num harness de demonstração, que roda sozinho)."""
 
     def __init__(self):
         self.arquivos = []
