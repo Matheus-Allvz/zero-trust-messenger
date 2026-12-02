@@ -26,7 +26,8 @@ AC_001_2_servicos_na_rede_mensageiro() {
         id="$(docker compose ps -q "$s")"
         [ -n "$id" ] || { echo "serviço $s sem contêiner"; return 1; }
         redes="$(docker inspect -f '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}' "$id")"
-        [ "$redes" = "mensageiro " ] || { echo "$s está nas redes: $redes (esperado só 'mensageiro')"; return 1; }
+        # O nome da rede vem de REDE_MENSAGEIRO (padrão oficial "mensageiro"; uma por worktree).
+        [ "$redes" = "${REDE_MENSAGEIRO:-mensageiro} " ] || { echo "$s está nas redes: $redes (esperado só '${REDE_MENSAGEIRO:-mensageiro}')"; return 1; }
     done
 }
 
@@ -42,8 +43,9 @@ AC_001_3_somente_8443_do_proxy_publicada() {
 "
     done
     publicadas="$(echo "$publicadas" | grep . | sort -u | xargs)"
-    [ "$publicadas" = "proxy:8443/tcp->8443" ] || {
-        echo "portas publicadas: ${publicadas:-nenhuma} (esperado: proxy:8443/tcp->8443)"
+    # Só a 8443 do proxy é publicada; no hospedeiro ela sai em PORTA_PROXY (padrão oficial 8443).
+    [ "$publicadas" = "proxy:8443/tcp->${PORTA_PROXY:-8443}" ] || {
+        echo "portas publicadas: ${publicadas:-nenhuma} (esperado: proxy:8443/tcp->${PORTA_PROXY:-8443})"
         return 1
     }
 }

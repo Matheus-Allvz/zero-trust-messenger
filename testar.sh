@@ -9,6 +9,18 @@ set -u
 RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$RAIZ"
 
+# Lê do arquivo de variáveis só o que os testes precisam (nome da rede e porta do proxy), sem carregar
+# nenhum segredo no ambiente do testador. O ambiente já definido tem prioridade.
+_le_variavel() {
+    local nome="$1" valor
+    [ -n "${!nome:-}" ] && return 0
+    [ -f "$RAIZ/.env" ] || return 0
+    valor="$(grep -E "^${nome}=" "$RAIZ/.env" | tail -1 | cut -d= -f2- | tr -d '\r')"
+    [ -z "$valor" ] || export "$nome=$valor"
+}
+_le_variavel REDE_MENSAGEIRO
+_le_variavel PORTA_PROXY
+
 TOTAL=0
 APROVADOS=0
 
