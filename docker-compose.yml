@@ -47,6 +47,8 @@ services:
       - dados_bruno:/dados/bruno
       - dados_eva:/dados/eva
       - servidor_dados:/simulacao/servidor
+      # Só certificados públicos (raiz, intermediária, LCR). Uso declarado: `mensageiro.py instalar-certificado`
+      # copia raiz e intermediária daqui para confianca/ na primeira instalação (confiança inicial, ADR-005).
       - pki_publico:/pki:ro
     networks: [mensageiro]
 
