@@ -12,7 +12,7 @@
 - Nunca versionar chaves, senhas, `.env`, volumes, certificados gerados nem LCRs.
   Só o `.env.exemplo` entra; valores reais ficam no `.env` local.
 - **Commits não podem ter coautoria de ferramentas automáticas.** Nenhum commit leva trailer
-  `Co-Authored-By` de ferramenta ou agente, nem assinatura automática na mensagem ou no autor.
+  de coautoria de ferramenta ou agente, nem assinatura automática na mensagem ou no autor.
   Um hook local `commit-msg`, fora do Git, recusa essas mensagens.
 
 ## Envio (push)

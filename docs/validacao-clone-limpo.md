@@ -44,7 +44,7 @@ podia ser seguido sobre o conjunto dos três. Quando as branches forem integrada
 | `git grep -nE 'BEGIN (EC \|ENCRYPTED \|RSA )?PRIV[A]TE KEY'` (cabeçalho PEM de chave privada, na árvore) | 7 linhas, todas **texto de teste ou documentação** (padrões e `assert` em `test_pacote.py`, `testes/10_pki.sh`, `testes/30_registro.sh`, menções em `tasks.md` e `visao-geral.md`); nenhum bloco de chave |
 | `git grep -nE '^[A-Za-z0-9+/]{64}$'` (corpo PEM na árvore) e o mesmo em `git log --all -p` (linhas adicionadas) | 0 e 0 |
 | `git log --all -p -S"PRIV""ATE KEY"` (mesma busca, no histórico) | só as mesmas linhas de teste e documentação |
-| Termos proibidos: `git grep -il` na árvore; mensagens, autor e e-mail em `git log --all`; `git log -S` por termo | 0, 0 e 0; sem `co-authored-by` |
+| Termos proibidos: `git grep -il` na árvore; mensagens, autor e e-mail em `git log --all`; `git log -S` por termo | 0, 0 e 0; sem trailer de coautoria |
 | Autores do histórico (`git log --all --format='%an <%ae>' \| sort -u`) | 2 nomes de usuário, ambos com e-mail `noreply` do GitHub |
 | Matrícula real (valor lido do material do enunciado, sem exibir): `git grep -lF`, `git log --all -S`, mensagens | 0 arquivos, 0 commits, 0 mensagens |
 | `git status --short` no clone ao fim de tudo | vazio (o `.env` e os volumes ficam fora do Git) |

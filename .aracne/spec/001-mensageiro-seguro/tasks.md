@@ -139,7 +139,7 @@ Os ACs de verificação manual (REQ-016, REQ-017, e os de varredura e de imagem 
 - Reuses: convenção de branches e commits do `CONTRIBUTING.md`.
 - Done when: a branch `docs/planejamento` tem os documentos commitados (`T-000: <resumo>`); nenhuma chave, senha, `.env`, volume, PDF ou item de "Outras Atividades" está versionado; nenhum commit tem coautoria de ferramentas automáticas; a `main` contém a branch depois da aprovação do revisor.
 - Tests: —
-- Gate: `git ls-files` sem `.env`, `*.key`, `*.pdf` nem `Outras Atividades/`; `git log` sem coautoria de ferramentas automáticas (`Co-Authored-By`).
+- Gate: `git ls-files` sem `.env`, `*.key`, `*.pdf` nem `Outras Atividades/`; `git log` sem coautoria de ferramentas automáticas (trailer de coautoria).
 - Branch: `docs/planejamento` (CONTRIBUTING.md); commit `T-000: <resumo>`; merge na `main` só após aprovação do revisor
 - Dono: Plutão
 - Status: todo
@@ -492,7 +492,7 @@ Os ACs de verificação manual (REQ-016, REQ-017, e os de varredura e de imagem 
 - Satisfies: REQ-018 (AC-018.1, AC-018.2, AC-018.3, AC-018.5)
 - Depends on: T-028
 - Reuses: TDD §9 (verificações manuais).
-- Done when: a varredura da árvore e do histórico não encontra chave privada, senha, matrícula, `.env`, volume, PDF nem item de "Outras Atividades"; `git log --all` não traz coautoria de ferramentas automáticas (`Co-Authored-By`); `git status` e `git ls-files` não listam `.env` nem `volumes/`; `requirements.txt` com versões fixas e imagens `python:3.12-slim` conferidas.
+- Done when: a varredura da árvore e do histórico não encontra chave privada, senha, matrícula, `.env`, volume, PDF nem item de "Outras Atividades"; `git log --all` não traz coautoria de ferramentas automáticas (trailer de coautoria); `git status` e `git ls-files` não listam `.env` nem `volumes/`; `requirements.txt` com versões fixas e imagens `python:3.12-slim` conferidas.
 - Tests: —
 - Gate: o relatório lista os comandos usados e o resultado "nada encontrado".
 - Status: todo
