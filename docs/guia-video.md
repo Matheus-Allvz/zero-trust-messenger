@@ -45,6 +45,11 @@ v2):
   uma vez por terminal: `export MSYS_NO_PATHCONV=1`. Sem isso o Git Bash converte `/dados/alice` em
   `C:/Program Files/Git/dados/alice`. Os scripts do projeto já fazem isso sozinhos.
 
+**Matrícula real no `.env`.** O ensaio usou o valor provisório do `gerar_env.sh`. Para gravar, gere o `.env` com
+`MATRICULA=<sua> scripts/gerar_env.sh` (bloco 2) e **confira abrindo o `.env`** que `MATRICULA` é a sua e não o
+valor provisório de que o script avisa: a AC raiz é criada com ela (`CN=AC Raiz Mensageiro <matrícula>`) e não dá
+para trocá-la depois sem recriar a AC. Não escreva o número em nenhum arquivo versionado.
+
 **Estado limpo** (clone novo, sem `.env`, sem volumes do projeto, sem a rede `mensageiro`, porta 8443 livre):
 
 ```
@@ -170,10 +175,14 @@ $ docker compose exec -T ac sh -c 'grep -c "BEGIN X509 CRL" /pki/crl.pem'
 - **Narrar:** a raiz só assina a intermediária (e a LCR da raiz, uma vez); a intermediária emite os certificados
   rotineiros e tem `pathlen:0`; as chaves da AC ficam em disco **cifradas com senha**; o certificado do servidor
   tem SAN `mensageiro.lab` e 90 dias.
-- **`openssl x509 -text` de um certificado de usuário (AC-016.6):** o usuário só passa a existir no bloco 5. O
-  comando executado no ensaio está no **fim do bloco 5** (seção "Certificado de usuário"). Para que o bloco 3 o
-  contenha, grave esse comando logo depois do registro e diga na narração que ele pertence à parte da AC (ver D6
-  do log); a pessoa decide a ordem, mas o comando precisa aparecer no vídeo.
+- **`openssl x509 -text` de um certificado de usuário (AC-016.6):** nesta ordem do PDF, ainda não existe usuário.
+  O comando fica no **fim do bloco 5** (seção "Certificado de usuário"); diga na narração que ele completa a parte
+  da AC.
+- **Nota — alternativa:** se preferir mostrar o certificado de usuário dentro do bloco 3, registre Alice antes
+  (`scripts/registrar_usuario.sh alice`, bloco 5) e rode o `x509 -text` aqui; depois siga para o bloco 4 e retome o
+  registro de Bruno e Eva. É a escolha descrita em D6 do log; o ensaio seguiu a ordem do PDF com o contorno acima
+  (certificado temporário no bloco 4 e `x509 -text` no bloco 5). Seja qual for a ordem, o comando precisa aparecer
+  no vídeo.
 
 ## Bloco 4 — HTTPS/mTLS — AC-016.7
 
