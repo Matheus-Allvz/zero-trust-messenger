@@ -52,7 +52,9 @@ services:
 
 networks:
   mensageiro:
-    name: mensageiro
+    # Padrão oficial "mensageiro"; cada worktree usa o seu (REDE_MENSAGEIRO), para não compartilhar rede
+    # nem o alias mensageiro.lab com a pilha de outro agente.
+    name: ${REDE_MENSAGEIRO:-mensageiro}
 
 volumes:
   ac_dados:
