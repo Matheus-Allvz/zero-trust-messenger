@@ -225,8 +225,8 @@ def abrir_estado(id_usuario: str, senha: str, blob) -> dict:
 
 # --- pacote público (TDD §5.2) --------------------------------------------------------
 
-_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")  # ADR-009
-_DATA_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+_ID_RE = re.compile(r"[a-z][a-z0-9_-]{1,31}")  # ADR-009
+_DATA_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _CAMPOS_PACOTE = {"corpo", "assinatura_ed25519", "assinatura_p256"}
 _CAMPOS_CORPO = {"tipo", "versao", "id", "ed25519_pub", "x25519_pub", "certificado_pem", "publicado_em"}
 
@@ -254,7 +254,7 @@ def montar_pacote(id_usuario: str, chaves: dict, cert_pem, agora: dt.datetime) -
         "certificado_pem": cert_pem,
         "publicado_em": agora.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
-    if not _ID_RE.match(id_usuario):
+    if not _ID_RE.fullmatch(id_usuario):
         raise ValueError("id de usuário inválido")
     dados = canonizar(corpo)
     return {
@@ -282,7 +282,7 @@ def validar_forma_pacote(pacote) -> dict:
             raise ValueError("tipo")
         if not isinstance(c["versao"], int) or isinstance(c["versao"], bool) or c["versao"] != 1:
             raise ValueError("versão")
-        if not isinstance(c["id"], str) or not _ID_RE.match(c["id"]):
+        if not isinstance(c["id"], str) or not _ID_RE.fullmatch(c["id"]):
             raise ValueError("id")
         for k in ("ed25519_pub", "x25519_pub"):
             if len(b64d(c[k])) != 32:
@@ -290,7 +290,7 @@ def validar_forma_pacote(pacote) -> dict:
         pem = c["certificado_pem"]
         if not isinstance(pem, str) or not pem.startswith("-----BEGIN CERTIFICATE-----"):
             raise ValueError("certificado")
-        if not isinstance(c["publicado_em"], str) or not _DATA_RE.match(c["publicado_em"]):
+        if not isinstance(c["publicado_em"], str) or not _DATA_RE.fullmatch(c["publicado_em"]):
             raise ValueError("publicado_em")
         dt.datetime.strptime(c["publicado_em"], "%Y-%m-%dT%H:%M:%SZ")
         if len(b64d(pacote["assinatura_ed25519"])) != 64:

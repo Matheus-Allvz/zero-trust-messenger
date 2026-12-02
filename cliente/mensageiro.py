@@ -29,7 +29,7 @@ class ErroCli(Exception):
 # --- apoio ----------------------------------------------------------------------------
 
 def _pasta(id_usuario: str) -> str:
-    if not cripto._ID_RE.match(id_usuario):
+    if not cripto._ID_RE.fullmatch(id_usuario):
         raise ErroCli("identificador inválido (use letras minúsculas, números, '-' ou '_', 2 a 32 caracteres)")
     return os.path.join(DIR_DADOS, id_usuario)
 
@@ -96,8 +96,9 @@ def cmd_registrar(args) -> int:
     senha = _senha(confirmar=True)
     os.makedirs(pasta, exist_ok=True)
     chaves = cripto.gerar_chaves()  # P-256 (mTLS), Ed25519 (assinatura), X25519 (acordo)
-    _gravar(os.path.join(pasta, "chaves.enc"), cripto.cifrar_arquivo_chaves(id_usuario, senha, chaves))
+    # CSR primeiro: se algo cair entre os dois arquivos, ainda não há chaves.enc e o registro pode ser refeito.
     _gravar(os.path.join(pasta, "csr.pem"), pki.criar_csr(chaves["p256"], id_usuario), 0o644)
+    _gravar(os.path.join(pasta, "chaves.enc"), cripto.cifrar_arquivo_chaves(id_usuario, senha, chaves))
     _log(pasta, f"registrar {id_usuario}: chaves.enc e csr.pem criados")
     print(f"registrado: {id_usuario}")
     print(f"  chaves (cifradas): {os.path.join(pasta, 'chaves.enc')}")
@@ -228,7 +229,11 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         print("interrompido", file=sys.stderr)
         return 130
-    except Exception:  # sem traceback nem detalhe técnico para o usuário
+    except Exception as e:  # sem traceback nem detalhe técnico para o usuário
+        quem = getattr(args, "id", None) or getattr(args, "como", None)
+        if quem and cripto._ID_RE.fullmatch(quem):
+            # só o tipo e a mensagem (limitada): as exceções daqui não carregam chave, senha nem texto de mensagem
+            _log(os.path.join(DIR_DADOS, quem), f"{args.comando}: erro inesperado {type(e).__name__}: {str(e)[:200]}")
         print("erro: operação falhou (veja mensageiro.log)", file=sys.stderr)
         return 1
 

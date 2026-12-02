@@ -152,7 +152,7 @@ Senha: variável `MENSAGEIRO_SENHA`; se ausente, `getpass`. Diretório do usuár
 | `registrar <id>` | Gera P-256, Ed25519 e X25519; grava as três privadas num único `chaves.enc`; grava `csr.pem` (CN = id, e-mail no SAN do perfil da AC). Não toca a rede | 007.1/2/7/8/9, 003.8 |
 | `instalar-certificado <id>` | Ver §4.3 | 003.8, 005.9 |
 | `publicar <id>` | Monta o pacote (§5.2), assina duas vezes e envia com `PUT /pacotes/<id>` | 008.1-4 |
-| `diretorio` | `GET /pacotes` e imprime | 008.6 |
+| `diretorio [--como <id>]` | `GET /pacotes` e imprime. A consulta exige certificado mTLS, então é feita com o certificado e a senha de `<id>`; sem `--como` só funciona se houver um único usuário com certificado instalado (T-014) | 008.6 |
 | `enviar <de> <para> <texto>` | Fluxo §7.1; opção `--aceitar-chave-nova` | 009, 010 |
 | `receber <usuario>` | Fluxo §7.2 | 011, 012 |
 | `historico <usuario>` | Mostra mensagens guardadas em `estado.enc` | 012.4 |
