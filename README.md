@@ -55,12 +55,13 @@ servidor e usuários) e recria a ICP; `docker compose down -v` remove também os
 ### Registrar usuários
 
 ```bash
-MENSAGEIRO_SENHA='<senha de alice>' scripts/registrar_usuario.sh alice
-MENSAGEIRO_SENHA='<senha de bruno>' scripts/registrar_usuario.sh bruno
-MENSAGEIRO_SENHA='<senha de eva>'   scripts/registrar_usuario.sh eva
+scripts/registrar_usuario.sh alice
+scripts/registrar_usuario.sh bruno
+scripts/registrar_usuario.sh eva
 ```
 
-Sem `MENSAGEIRO_SENHA`, o script pergunta a senha. Cada registro executa quatro passos, imprimindo cada comando:
+O script pergunta a senha de cada usuário (duas vezes, sem mostrar na tela). Para automatizar, exporte antes a
+variável `MENSAGEIRO_SENHA` sem digitá-la na linha de comando (veja "Como usar"). Cada registro executa quatro passos, imprimindo cada comando:
 
 1. `registrar`: o `cliente` gera três pares de chaves (P-256 para o mTLS, Ed25519 para assinar, X25519 para acordo
    de chaves), grava as privadas num **único arquivo cifrado** (`chaves.enc`) e cria o CSR;
@@ -70,16 +71,20 @@ Sem `MENSAGEIRO_SENHA`, o script pergunta a senha. Cada registro executa quatro 
 
 ## Como usar
 
-Os comandos do usuário rodam dentro do contêiner `cliente`. A senha vai pela variável `MENSAGEIRO_SENHA` (nunca
-na linha de comando); sem ela, o programa pergunta.
+Os comandos do usuário rodam dentro do contêiner `cliente`. A senha vai pela variável de ambiente
+`MENSAGEIRO_SENHA`, **não como argumento do programa**. Para que ela também não fique no histórico do shell, leia-a
+sem eco antes de cada usuário:
 
 ```bash
 CLI="docker compose exec -e MENSAGEIRO_SENHA cliente python mensageiro.py"
 
-MENSAGEIRO_SENHA='<senha de alice>' $CLI diretorio --como alice        # lista quem publicou pacote
-MENSAGEIRO_SENHA='<senha de alice>' $CLI enviar alice bruno "olá"       # cifra, assina e envia
-MENSAGEIRO_SENHA='<senha de bruno>' $CLI receber bruno                 # verifica e lê a caixa de entrada
-MENSAGEIRO_SENHA='<senha de bruno>' $CLI historico bruno               # mensagens guardadas (arquivo cifrado)
+read -rs MENSAGEIRO_SENHA && export MENSAGEIRO_SENHA      # digite a senha de alice
+$CLI diretorio --como alice        # lista quem publicou pacote
+$CLI enviar alice bruno "olá"      # cifra, assina e envia
+
+read -rs MENSAGEIRO_SENHA && export MENSAGEIRO_SENHA      # digite a senha de bruno
+$CLI receber bruno                 # verifica e lê a caixa de entrada
+$CLI historico bruno               # mensagens guardadas (arquivo cifrado)
 ```
 
 No primeiro envio a um destinatário, o cliente **fixa** o SHA-256 das chaves dele. Se elas mudarem depois, o envio
@@ -97,8 +102,10 @@ scripts/revogar.sh --usuario eva      # revoga pelo número de série, gera nova
 Bruno (só para montar a mensagem legítima e a visão da vítima).
 
 ```bash
-MENSAGEIRO_SENHA='<senha de eva>' MENSAGEIRO_SENHA_ALICE='<senha de alice>' MENSAGEIRO_SENHA_BRUNO='<senha de bruno>' \
-  docker compose exec -e MENSAGEIRO_SENHA -e MENSAGEIRO_SENHA_ALICE -e MENSAGEIRO_SENHA_BRUNO \
+read -rs MENSAGEIRO_SENHA       && export MENSAGEIRO_SENHA         # senha de eva
+read -rs MENSAGEIRO_SENHA_ALICE && export MENSAGEIRO_SENHA_ALICE   # senha de alice
+read -rs MENSAGEIRO_SENHA_BRUNO && export MENSAGEIRO_SENHA_BRUNO   # senha de bruno
+docker compose exec -e MENSAGEIRO_SENHA -e MENSAGEIRO_SENHA_ALICE -e MENSAGEIRO_SENHA_BRUNO \
   cliente python mensageiro.py atacar redirecionar
 # [ataque redirecionar] BLOQUEADO — destinatário não confere (...)
 ```
@@ -136,17 +143,24 @@ assina com Ed25519 o conjunto `cabecalho ‖ nonce ‖ cifrado`.
 
 ### Por que a X25519 é efêmera
 
-Uma chave nova a cada mensagem faz com que cada mensagem tenha a **sua** chave AES. Se a chave de uma mensagem
-vazar, as outras continuam protegidas. A privada efêmera existe só na memória do remetente e é descartada ao fim do
-envio; o destinatário só precisa da parte pública, que viaja no cabeçalho. Por isso, mesmo quem obtiver depois a
-chave X25519 de longo prazo de Bruno não reconstrói as chaves de mensagens passadas **sem** também ter o segredo
-efêmero que o remetente descartou. Chave nova também significa que o mesmo texto enviado duas vezes gera envelopes
-completamente diferentes, o que impede quem vê o servidor de reconhecer repetições.
+- **Uma chave AES por mensagem.** Cada envio usa uma X25519 nova e, portanto, um segredo e uma chave AES próprios.
+  O vazamento da chave de uma mensagem não expõe as outras.
+- **O remetente não usa chave X25519 de longo prazo para cifrar.** A privada efêmera existe só na memória do
+  remetente e é descartada ao fim do envio. Se as chaves de Alice forem comprometidas depois, isso não revela o
+  que ela enviou, e ela mesma não consegue decifrar o envelope que mandou.
+- **Envelopes diferentes para o mesmo texto.** Enviar o mesmo texto duas vezes gera envelopes completamente
+  diferentes, o que impede quem vê o servidor de reconhecer repetições.
+- **Limite (sem sigilo futuro contra o comprometimento do destinatário).** O segredo é
+  `DH(efêmera_priv, X25519_pub_Bruno) = DH(X25519_priv_Bruno, efêmera_pub)`, e a efêmera pública viaja no
+  cabeçalho e fica guardada no servidor. Quem obtiver a X25519 privada de Bruno (o `chaves.enc` e a senha) refaz a
+  chave de todas as mensagens passadas a ele que ainda estejam guardadas, sem precisar da efêmera privada. É o
+  que o próprio cliente de Bruno faz para receber. Sigilo futuro completo exigiria que a chave do destinatário
+  também fosse efêmera ou rotacionada (pré-chaves, catraca dupla), o que está fora do escopo.
 
 ### Por que o cabeçalho vai como AAD e não é cifrado
 
-O servidor e o proxy precisam ler `de` e `para` para entregar o envelope e conferir o remetente contra o
-certificado do mTLS; o destinatário precisa da efêmera pública e do sal **antes** de decifrar. Então o cabeçalho não
+O servidor precisa ler `de` e `para` para entregar o envelope e conferir o remetente contra o certificado
+repassado pelo proxy (mTLS); o destinatário precisa da efêmera pública e do sal **antes** de decifrar. Então o cabeçalho não
 pode estar cifrado. Mas ele também não pode ficar sem proteção: como AAD do AES-GCM, ele entra no cálculo da
 etiqueta de autenticação. Se alguém alterar um byte do cabeçalho (por exemplo, trocar o destinatário), a decifragem
 falha, embora ele continue legível. O AAD "amarra" o cabeçalho ao texto cifrado. O cabeçalho é serializado em JSON
@@ -156,20 +170,20 @@ canônico (chaves ordenadas, sem espaços), para que os dois lados usem exatamen
 
 Assinando `cabecalho ‖ nonce ‖ cifrado`, o destinatário **verifica a assinatura antes de decifrar**. Isso evita
 gastar processamento com envelopes falsos e evita criar um oráculo de erros de decifragem para um atacante que
-manda envelopes forjados. Assinar o texto claro obrigaria a decifrar primeiro, e a assinatura não cobriria o
-cabeçalho nem o nonce. Além disso, uma assinatura sobre o texto claro, publicada junto à mensagem, serviria de
-prova do conteúdo para quem a visse, e o servidor não pode aprender nada do conteúdo. Assinando o cifrado, a
-assinatura prova **quem enviou aquele envelope** (autoria e não repúdio) e que ele não foi alterado, sem revelar o
-conteúdo.
+manda envelopes forjados. Assinar o texto claro obrigaria a decifrar primeiro para só então verificar. Além disso,
+uma assinatura sobre o texto claro, guardada junto ao envelope, permitiria a quem vê o servidor confirmar palpites
+sobre o conteúdo (testar textos candidatos contra a assinatura), o que é grave para mensagens curtas ou
+previsíveis. Assinando o cifrado, a assinatura prova **quem enviou aquele envelope** (autoria e não repúdio) e que
+ele não foi alterado, sem revelar nada do conteúdo.
 
 ### Por que remetente e destinatário entram no `info` da HKDF
 
-O `info` é `mensageiro-v1|<remetente>|<destinatário>`. Isso faz a chave AES derivada valer **só para aquele par e
-sentido**. Se um envelope for redirecionado a outra pessoa, ou se o campo `de`/`para` for trocado, a chave que o
-outro lado derivar será diferente e a decifragem falha, mesmo que o atacante consiga refazer o resto. É uma
-camada a mais, somada ao AAD e à assinatura, contra redirecionamento e contra reflexo de uma mensagem de Alice a
-Bruno como se fosse de Bruno a Alice. O prefixo `mensageiro-v1` separa os domínios: a mesma chave não é reaproveitada
-em outro protocolo ou versão.
+O `info` é `mensageiro-v1|<remetente>|<destinatário>`. Ele prende a chave AES derivada à identidade declarada no
+cabeçalho (`de`/`para`): a chave vale só para aquele par e para aquele sentido, de modo que uma mensagem de Alice a
+Bruno não pode ser apresentada como de Bruno a Alice. O prefixo `mensageiro-v1` separa os domínios, e a mesma
+chave não serve a outro protocolo ou versão. É defesa em profundidade, somada ao AAD e à assinatura. Não é o `info`
+que barra um envelope redirecionado a outra pessoa: nesse caso a chave já seria diferente pelo DH (outra chave
+privada), e quem barra a troca de destinatário no cabeçalho são o AAD e a assinatura.
 
 ## Limitação de metadados
 
@@ -187,6 +201,9 @@ Esconder metadados exigiria outras técnicas (mixnets, preenchimento, entrega po
 
 ## Limites declarados
 
+- Não há sigilo futuro contra o comprometimento do destinatário: quem obtiver a X25519 privada de Bruno (o
+  `chaves.enc` e a senha) decifra as mensagens passadas a ele que ainda estejam guardadas (ver "Por que a X25519 é
+  efêmera").
 - Os segredos ficam em claro no `.env` (fora do Git) e aparecem em `docker inspect`; é um ambiente de laboratório,
   não de produção.
 - Alice, Bruno e Eva usam o mesmo contêiner `cliente`, e o volume do servidor é montado nele (leitura e escrita)
