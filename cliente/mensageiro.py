@@ -1,4 +1,4 @@
-"""CLI do Mensageiro Seguro (T-014: registrar, instalar-certificado, publicar, diretorio).
+"""CLI do Mensageiro Seguro (registrar, instalar-certificado, publicar, diretorio, enviar).
 
 Pasta do usuário: <MENSAGEIRO_DADOS>/<id> (padrão /dados/<id>), com `chaves.enc`, `csr.pem`,
 `certificado.pem`, `confianca/{raiz.pem,intermediaria.pem}` e `mensageiro.log`.
@@ -197,6 +197,108 @@ def cmd_diretorio(args) -> int:
     return 0
 
 
+# --- envio (TDD §7.1) -----------------------------------------------------------------
+
+ESTADO_INICIAL = {"ids_recebidos": [], "fixados": {}, "historico": []}
+
+
+class ErroEnvio(Exception):
+    """Envio interrompido antes de cifrar: `causa` é um código curto, a mensagem vai ao usuário."""
+
+    def __init__(self, causa: str, mensagem: str):
+        super().__init__(mensagem)
+        self.causa = causa
+
+
+def carregar_estado(pasta: str, id_usuario: str, senha: str) -> dict:
+    """Estado local (`estado.enc`); sem arquivo, o estado inicial. Arquivo ilegível: ErroAbertura."""
+    caminho = os.path.join(pasta, "estado.enc")
+    if not os.path.exists(caminho):
+        return {k: (v.copy() if hasattr(v, "copy") else v) for k, v in ESTADO_INICIAL.items()}
+    estado = cripto.abrir_estado(id_usuario, senha, _ler(caminho))
+    for k, v in ESTADO_INICIAL.items():
+        estado.setdefault(k, v.copy())
+    return estado
+
+
+def salvar_estado(pasta: str, id_usuario: str, senha: str, estado: dict) -> None:
+    _gravar(os.path.join(pasta, "estado.enc"), cripto.cifrar_estado(id_usuario, senha, estado))
+
+
+def enviar_mensagem(sessao, de: str, para: str, texto: str, chaves: dict, estado: dict,
+                    raiz_pem, inter_pem, agora, aceitar_chave_nova: bool = False, ao_fixar=None) -> dict:
+    """Fluxo de envio do TDD §7.1. Qualquer falha antes de cifrar levanta e NADA é enviado.
+
+    0. forma do pacote do destinatário; LCR baixada e validada (vencida ou ilegível interrompe)
+    1. fixação (TOFU) ANTES da cadeia: chave diferente da fixada interrompe, salvo `aceitar_chave_nova`
+    2. cadeia, validade, LCR, EKU, CN = id; 3. assinaturas Ed25519 e P-256 e vínculo
+    4. só então fixa a impressão (primeira vez, ou troca confirmada): `ao_fixar(estado)` persiste
+    5. cifra e assina; 6. POST. Devolve a resposta do servidor (`id`, `armazenamento_id`).
+    """
+    # texto: validado antes de qualquer rede (mensagem curta, sem repetir o texto)
+    try:
+        if len(texto.encode("utf-8")) > cripto.MAX_TEXTO:
+            raise ErroEnvio("texto_grande", "o texto passa de 8 KiB")
+    except UnicodeEncodeError:
+        raise ErroEnvio("texto_invalido", "o texto não é UTF-8 válido") from None
+    pacote = sessao.obter_pacote(para)
+    try:
+        cripto.validar_forma_pacote(pacote)
+        lcrs = pki.validar_lcr(sessao.lcr(), raiz_pem, inter_pem, agora)
+    except pki.ErroPki as e:
+        raise ErroEnvio(e.causa, f"envio interrompido: {e.detalhe}") from None
+
+    impressao = cripto.impressao(pacote)
+    fixada = estado["fixados"].get(para)
+    troca = fixada is not None and fixada != impressao
+    if troca and not aceitar_chave_nova:
+        raise ErroEnvio(
+            "chave_alterada",
+            f"ALERTA: as chaves públicas de {para} mudaram desde o primeiro contato "
+            f"(fixada {fixada[:16]}…, atual {impressao[:16]}…). Envio interrompido. "
+            f"Se a troca é legítima, confirme explicitamente com --aceitar-chave-nova.")
+
+    try:
+        cripto.validar_pacote(pacote, para, raiz_pem, inter_pem, lcrs, agora)
+    except pki.ErroPki as e:
+        raise ErroEnvio(e.causa, f"pacote de {para} recusado ({e.causa}): {e.detalhe}") from None
+
+    if fixada != impressao:
+        estado["fixados"][para] = impressao
+        if ao_fixar:
+            ao_fixar(estado)
+
+    envelope = cripto.montar_envelope(de, para, texto, chaves, pacote, agora)
+    resposta = sessao.enviar_envelope(envelope)
+    return {"resposta": resposta, "impressao": impressao, "primeiro_contato": fixada is None, "troca": troca}
+
+
+def cmd_enviar(args) -> int:
+    de, para = args.de, args.para
+    _pasta(para)  # só valida o formato do destinatário
+    senha = _senha()
+    pasta, chaves, sessao = _sessao(de, senha)
+    estado = carregar_estado(pasta, de, senha)
+    raiz = _ler(os.path.join(pasta, "confianca", "raiz.pem"))
+    inter = _ler(os.path.join(pasta, "confianca", "intermediaria.pem"))
+    try:
+        r = enviar_mensagem(sessao, de, para, args.texto, chaves, estado, raiz, inter, _agora(),
+                            args.aceitar_chave_nova, lambda e: salvar_estado(pasta, de, senha, e))
+    except ErroEnvio as e:
+        _log(pasta, f"enviar {de}->{para}: interrompido ({e.causa})")
+        raise ErroCli(str(e)) from None
+    except rede.ErroRede as e:
+        _log(pasta, f"enviar {de}->{para}: servidor ({e.status} {e.codigo})")
+        raise ErroCli(f"o servidor recusou: {e.codigo}" if e.status else str(e.detalhe)) from None
+    if r["primeiro_contato"]:
+        print(f"primeiro contato com {para}: chaves fixadas (SHA-256 {r['impressao']})")
+    elif r["troca"]:
+        print(f"aviso: nova chave de {para} aceita por --aceitar-chave-nova (SHA-256 {r['impressao']})")
+    _log(pasta, f"enviar {de}->{para}: enviado id {r['resposta'].get('id')}")
+    print(f"mensagem enviada: {de} -> {para} (id {r['resposta'].get('id')})")
+    return 0
+
+
 # --- entrada --------------------------------------------------------------------------
 
 def montar_parser() -> argparse.ArgumentParser:
@@ -213,6 +315,13 @@ def montar_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("diretorio", help="lista os usuários com pacote publicado")
     s.add_argument("--como", metavar="ID", help="usuário (e certificado) que faz a consulta")
     s.set_defaults(fn=cmd_diretorio)
+    s = sub.add_parser("enviar", help="cifra de ponta a ponta e envia uma mensagem")
+    s.add_argument("de")
+    s.add_argument("para")
+    s.add_argument("texto")
+    s.add_argument("--aceitar-chave-nova", action="store_true",
+                   help="confirma explicitamente a troca das chaves de um destinatário já fixado")
+    s.set_defaults(fn=cmd_enviar)
     return p
 
 
@@ -230,7 +339,7 @@ def main(argv=None) -> int:
         print("interrompido", file=sys.stderr)
         return 130
     except Exception as e:  # sem traceback nem detalhe técnico para o usuário
-        quem = getattr(args, "id", None) or getattr(args, "como", None)
+        quem = getattr(args, "id", None) or getattr(args, "como", None) or getattr(args, "de", None)
         if quem and cripto._ID_RE.fullmatch(quem):
             # só o tipo e a mensagem (limitada): as exceções daqui não carregam chave, senha nem texto de mensagem
             _log(os.path.join(DIR_DADOS, quem), f"{args.comando}: erro inesperado {type(e).__name__}: {str(e)[:200]}")
