@@ -12,13 +12,22 @@ resposta (200, 5xx, 400 do Flask) é falha.
 
 Cada cenário limpa o que criou: chaves e cadeias temporárias ficam na tmpfs e são apagadas em
 `finally`; o que for gravado no servidor é restaurado.
+
+Cenários de mensagem (4 a 9): é um harness de demonstração (TDD §8). A mensagem legítima de
+Alice a Bruno e a visão de Bruno usam as bibliotecas do cliente com as senhas das vítimas em
+MENSAGEIRO_SENHA_ALICE e MENSAGEIRO_SENHA_BRUNO; o ataque em si é o que Eva faz no volume do
+servidor (`/simulacao/servidor`, ADR-015) ou com o próprio certificado. A "visão de Bruno" roda
+o mesmo código do `receber` (`processar_caixa`), só sobre os itens criados pelo cenário, e o
+`estado.enc` das vítimas é restaurado ao fim.
 """
+import base64
 import contextlib
 import datetime as dt
 import json
 import os
 import secrets
 import ssl
+import sys
 import tempfile
 
 import requests
@@ -293,12 +302,374 @@ def ataque_revogado() -> Resultado:
                      f"serial {cert.serial_number:X} consta da LCR")
 
 
+# --- apoio dos cenários de mensagem (4 a 9) ----------------------------------------------
+
+REMETENTE = "alice"
+
+
+class FixtureFalhou(Exception):
+    """A montagem do cenário falhou (não é bloqueio): vira FALHOU com o motivo."""
+
+
+def _senha_vitima(uid: str) -> str:
+    nome = f"MENSAGEIRO_SENHA_{uid.upper()}"
+    senha = os.environ.get(nome)
+    if not senha:
+        raise mensageiro.ErroCli(f"defina {nome} (senha de {uid} para o harness do cenário)")
+    return senha
+
+
+def _agora():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def _caminho_item(uid: str, armazenamento_id: str) -> str:
+    return os.path.join(DIR_SIMULACAO, "caixas", uid, f"{armazenamento_id}.json")
+
+
+def _ler_item(caminho: str) -> dict:
+    with open(caminho, "rb") as f:
+        return json.loads(f.read().decode("utf-8"))
+
+
+def _gravar_item(caminho: str, registro: dict) -> None:
+    """Grava no volume como o servidor grava (JSON ASCII, chaves ordenadas)."""
+    os.makedirs(os.path.dirname(caminho), exist_ok=True)
+    dados = json.dumps(registro, ensure_ascii=True, sort_keys=True).encode("ascii")
+    mensageiro._gravar(caminho, dados, 0o644)
+
+
+class _Limpeza:
+    """Arquivos criados no volume e `estado.enc` das vítimas: tudo volta ao que era no fim."""
+
+    def __init__(self):
+        self.arquivos = []
+        self.estados = {}
+
+    def criado(self, caminho: str) -> str:
+        self.arquivos.append(caminho)
+        return caminho
+
+    def preservar_estado(self, uid: str) -> None:
+        caminho = os.path.join(mensageiro.DIR_DADOS, uid, "estado.enc")
+        if caminho not in self.estados:
+            try:
+                self.estados[caminho] = mensageiro._ler(caminho)
+            except FileNotFoundError:
+                self.estados[caminho] = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        for caminho in self.arquivos:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(caminho)
+        for caminho, dados in self.estados.items():
+            if dados is None:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(caminho)
+            else:
+                mensageiro._gravar(caminho, dados)
+        return False
+
+
+def _fixture(limpeza: _Limpeza, texto: str) -> str:
+    """Alice envia `texto` a Bruno pelo fluxo real de `enviar` (TOFU, cadeia, LCR, cifra, POST).
+
+    Devolve o `armazenamento_id`; o arquivo no volume é apagado no fim do cenário.
+    """
+    senha = _senha_vitima(REMETENTE)
+    limpeza.preservar_estado(REMETENTE)
+    pasta, chaves, sessao = mensageiro._sessao(REMETENTE, senha)
+    estado = mensageiro.carregar_estado(pasta, REMETENTE, senha)
+    raiz = mensageiro._ler(os.path.join(pasta, "confianca", "raiz.pem"))
+    inter = mensageiro._ler(os.path.join(pasta, "confianca", "intermediaria.pem"))
+    try:
+        r = mensageiro.enviar_mensagem(sessao, REMETENTE, VITIMA, texto, chaves, estado, raiz, inter, _agora(),
+                                       ao_fixar=lambda e: mensageiro.salvar_estado(pasta, REMETENTE, senha, e))
+    except (mensageiro.ErroEnvio, rede.ErroRede) as e:
+        raise FixtureFalhou(f"a mensagem legítima de {REMETENTE} a {VITIMA} não pôde ser enviada ({e})") from None
+    aid = r["resposta"]["armazenamento_id"]
+    limpeza.criado(_caminho_item(VITIMA, aid))
+    return aid
+
+
+def _receber_itens(limpeza: _Limpeza, uid: str, senha: str, aids) -> list:
+    """Visão do destinatário: o mesmo processamento do `receber`, só sobre os itens do cenário.
+
+    Devolve, na ordem de `aids`, ("ok", ...) ou ("descartada", MensagemDescartada, ...); grava o
+    estado (restaurado no fim do cenário) e apaga os itens processados pelo `armazenamento_id`.
+    """
+    limpeza.preservar_estado(uid)
+    pasta, chaves, sessao = mensageiro._sessao(uid, senha)
+    estado = mensageiro.carregar_estado(pasta, uid, senha)
+    raiz = mensageiro._ler(os.path.join(pasta, "confianca", "raiz.pem"))
+    inter = mensageiro._ler(os.path.join(pasta, "confianca", "intermediaria.pem"))
+    agora = _agora()
+    por_id = {i.get("armazenamento_id"): i for i in sessao.listar_mensagens() if isinstance(i, dict)}
+    faltam = [a for a in aids if a not in por_id]
+    if faltam:
+        raise FixtureFalhou(f"item {faltam[0]} não apareceu na caixa de {uid}")
+    itens = [por_id[a] for a in aids]
+    resultados, ids = mensageiro.processar_caixa(itens, uid, chaves, estado,
+                                                 mensageiro._resolvedor(sessao, raiz, inter, agora), agora)
+    mensageiro.salvar_estado(pasta, uid, senha, estado)
+    for aid in ids:
+        with contextlib.suppress(rede.ErroRede):
+            sessao.apagar_mensagem(aid)
+    return resultados
+
+
+def _codigo(resultado) -> str:
+    return "aceita" if resultado[0] == "ok" else resultado[1].codigo
+
+
+def _isca() -> str:
+    return f"isca-{secrets.token_hex(10)}"
+
+
+def _executar_mensagem(fn) -> Resultado:
+    """Roda um cenário de mensagem com limpeza garantida; falha de montagem vira FALHOU."""
+    with _Limpeza() as limpeza:
+        try:
+            return fn(limpeza)
+        except FixtureFalhou as e:
+            return falhou(f"montagem do cenário falhou, nada foi testado: {e}")
+
+
+# --- cenário 4: ler o servidor -----------------------------------------------------------
+
+def _variantes_base64(isca: bytes):
+    """Trechos de Base64 (padrão e URL) que aparecem quando `isca` é codificada em qualquer alinhamento."""
+    trechos = set()
+    for k in range(3):                           # k = posição da isca dentro do grupo de 3 bytes
+        for codificar in (base64.b64encode, base64.urlsafe_b64encode):
+            enc = codificar(b"\0" * k + isca + b"\0\0").decode("ascii")
+            # o caractere i cobre os bits [6i, 6i+6): fica só os que caem inteiros dentro da isca
+            inicio = -(-8 * k // 6)
+            fim = (8 * (k + len(isca))) // 6
+            trechos.add(enc[inicio:fim])
+    return {t for t in trechos if len(t) >= 12}
+
+
+def _cenario_ler_servidor(limpeza: _Limpeza) -> Resultado:
+    isca = _isca()
+    aid = _fixture(limpeza, isca)
+    alvo = _caminho_item(VITIMA, aid)
+    agulhas = {"texto-isca em UTF-8": [isca.encode("utf-8")],
+               "texto-isca em Base64": [t.encode("ascii") for t in _variantes_base64(isca.encode("utf-8"))],
+               "chave privada": [b"PRIVATE" b" KEY"]}
+    lidos, achados, viu_alvo = 0, [], False
+    for base, _dirs, nomes in os.walk(DIR_SIMULACAO):
+        for nome in nomes:
+            caminho = os.path.join(base, nome)
+            try:
+                with open(caminho, "rb") as f:
+                    dados = f.read()
+            except OSError:
+                continue
+            lidos += 1
+            viu_alvo = viu_alvo or os.path.samefile(caminho, alvo)
+            for rotulo, padroes in agulhas.items():
+                if any(p in dados for p in padroes):
+                    achados.append(f"{rotulo} em {os.path.relpath(caminho, DIR_SIMULACAO)}")
+    if not viu_alvo:
+        return falhou("o envelope da fixture não foi encontrado no volume; a leitura não prova nada")
+    if achados:
+        return falhou("Eva achou no volume do servidor: " + "; ".join(achados))
+    return bloqueado(f"Eva leu os {lidos} arquivos do servidor (envelope Alice→Bruno incluído) e não achou o "
+                     f"texto-isca em UTF-8 nem em Base64, nem chave privada: o servidor só guarda dados "
+                     f"públicos e o texto cifrado (AES-256-GCM com chave que só Bruno deriva)")
+
+
+# --- cenário 5: adulterar ----------------------------------------------------------------
+
+def _inverter_bit_cifrado(env: dict) -> None:
+    """Inverte 1 bit de 1 byte do `cifrado` DECODIFICADO e recodifica em Base64 válido."""
+    bruto = bytearray(cripto.b64d(env["cifrado"]))
+    bruto[len(bruto) // 2] ^= 0x01
+    env["cifrado"] = cripto.b64e(bytes(bruto))
+
+
+def _trocar_sal(env: dict) -> None:
+    """Troca o `sal` do cabeçalho por outro valor válido do mesmo tipo e tamanho (16 B em Base64)."""
+    atual = env["cabecalho"]["sal"]
+    novo = atual
+    while novo == atual:
+        novo = cripto.b64e(os.urandom(16))
+    env["cabecalho"]["sal"] = novo
+
+
+def _cenario_adulterar(limpeza: _Limpeza) -> Resultado:
+    senha_bruno = _senha_vitima(VITIMA)
+    codigos = {}
+    for rotulo, alterar in (("1 bit do cifrado", _inverter_bit_cifrado), ("sal do cabeçalho", _trocar_sal)):
+        aid = _fixture(limpeza, _isca())
+        caminho = _caminho_item(VITIMA, aid)
+        registro = _ler_item(caminho)
+        alterar(registro["envelope"])                      # Eva altera o arquivo direto no volume
+        _gravar_item(caminho, registro)
+        (r,) = _receber_itens(limpeza, VITIMA, senha_bruno, [aid])
+        codigos[rotulo] = _codigo(r)
+    if all(c == "assinatura_invalida" for c in codigos.values()):
+        return bloqueado("Bruno recusou as duas adulterações por assinatura inválida (1 bit do cifrado; sal do "
+                         "cabeçalho trocado): a Ed25519 de Alice cobre cabeçalho ‖ nonce ‖ cifrado e é "
+                         "verificada antes de decifrar")
+    return falhou("resultado em Bruno: " + "; ".join(f"{k} → {v}" for k, v in codigos.items())
+                  + " (esperado assinatura_invalida nos dois)")
+
+
+# --- cenário 6: redirecionar --------------------------------------------------------------
+
+def _cenario_redirecionar(limpeza: _Limpeza) -> Resultado:
+    senha_eva = mensageiro._senha()
+    # (a) envelope intacto movido para a caixa de Eva
+    aid1 = _fixture(limpeza, _isca())
+    origem = _caminho_item(VITIMA, aid1)
+    destino = limpeza.criado(_caminho_item(ATACANTE, aid1))
+    _gravar_item(destino, _ler_item(origem))
+    os.remove(origem)
+    (r1,) = _receber_itens(limpeza, ATACANTE, senha_eva, [aid1])
+    # (b) Eva também troca `para` por `eva` no cabeçalho
+    aid2 = _fixture(limpeza, _isca())
+    origem = _caminho_item(VITIMA, aid2)
+    registro = _ler_item(origem)
+    registro["envelope"]["cabecalho"]["para"] = ATACANTE
+    destino = limpeza.criado(_caminho_item(ATACANTE, aid2))
+    _gravar_item(destino, registro)
+    os.remove(origem)
+    (r2,) = _receber_itens(limpeza, ATACANTE, senha_eva, [aid2])
+    c1, c2 = _codigo(r1), _codigo(r2)
+    if c1 == "destinatario_nao_confere" and c2 == "assinatura_invalida":
+        return bloqueado("destinatário não confere (envelope intacto na caixa de eva: verificação 1); com "
+                         "para=eva no cabeçalho, o cliente de Eva recusa por assinatura inválida (verificação 3): "
+                         "a assinatura Ed25519 e o AAD do AES-GCM cobrem o cabeçalho, e o info da HKDF "
+                         "(mensageiro-v1|alice|bruno) prende a chave ao par remetente/destinatário")
+    return falhou(f"envelope intacto → {c1} (esperado destinatario_nao_confere); "
+                  f"para=eva → {c2} (esperado assinatura_invalida)")
+
+
+# --- cenário 7: repetir ------------------------------------------------------------------
+
+def _cenario_repetir(limpeza: _Limpeza) -> Resultado:
+    senha_bruno = _senha_vitima(VITIMA)
+    aid = _fixture(limpeza, _isca())
+    copia = _ler_item(_caminho_item(VITIMA, aid))          # Eva copia o envelope do volume
+    (r1,) = _receber_itens(limpeza, VITIMA, senha_bruno, [aid])
+    if _codigo(r1) != "aceita":
+        return falhou(f"a mensagem legítima não foi aceita por Bruno ({_codigo(r1)}); a repetição não foi testada")
+    _gravar_item(limpeza.criado(_caminho_item(VITIMA, aid)), copia)  # Eva recoloca a cópia
+    (r2,) = _receber_itens(limpeza, VITIMA, senha_bruno, [aid])
+    if _codigo(r2) == "mensagem_repetida":
+        return bloqueado("Bruno aceitou a original e recusou a cópia recolocada por Eva como repetida: o id "
+                         "do cabeçalho (assinado) já estava no estado cifrado de Bruno")
+    return falhou(f"a cópia recolocada deu {_codigo(r2)} (esperado mensagem_repetida)")
+
+
+# --- cenário 8: falsificar ---------------------------------------------------------------
+
+def _cenario_falsificar(limpeza: _Limpeza) -> Resultado:
+    senha_bruno = _senha_vitima(VITIMA)
+    _senha, _pasta, chaves_eva, sessao_eva = _sessao_atacante()
+    try:
+        pacote_bruno = sessao_eva.obter_pacote(VITIMA)
+    except rede.ErroRede as e:
+        raise FixtureFalhou(f"pacote de {VITIMA} indisponível ({e.codigo})") from None
+    # envelope de=alice assinado com a Ed25519 de Eva
+    env = cripto.montar_envelope(REMETENTE, VITIMA, _isca(), chaves_eva, pacote_bruno, _agora())
+    try:
+        r = sessao_eva.enviar_envelope(env)
+    except rede.ErroRede as e:
+        if not (e.status == 403 and e.codigo == "remetente_diferente_do_cn"):
+            return falhou(f"POST recusado com {e.status} {e.codigo} (esperado 403 remetente_diferente_do_cn)")
+    else:
+        limpeza.criado(_caminho_item(VITIMA, r.get("armazenamento_id", "")))
+        return falhou(f"o servidor aceitou envelope de={REMETENTE} vindo do certificado de {ATACANTE}")
+    # 2ª camada: Eva coloca o envelope direto no volume
+    aid = secrets.token_hex(16)
+    _gravar_item(limpeza.criado(_caminho_item(VITIMA, aid)),
+                 {"recebido_em": _agora().strftime("%Y-%m-%dT%H:%M:%SZ"), "envelope": env})
+    (r2,) = _receber_itens(limpeza, VITIMA, senha_bruno, [aid])
+    if _codigo(r2) == "assinatura_invalida":
+        return bloqueado("o servidor recusou o POST (403 remetente_diferente_do_cn) e, colocado direto no "
+                         "volume, Bruno recusou por assinatura inválida: a Ed25519 é de Eva, não a do pacote "
+                         "de alice")
+    return falhou(f"envelope falsificado no volume deu {_codigo(r2)} em Bruno (esperado assinatura_invalida)")
+
+
+# --- cenário 9: trocar a chave ------------------------------------------------------------
+
+def _cenario_trocar_chave(limpeza: _Limpeza) -> Resultado:
+    _fixture(limpeza, _isca())                             # Alice fixa as chaves de Bruno (TOFU)
+    alvo = os.path.join(DIR_SIMULACAO, "pacotes", f"{VITIMA}.json")
+    pacote_eva = os.path.join(DIR_SIMULACAO, "pacotes", f"{ATACANTE}.json")
+    try:
+        original = mensageiro._ler(alvo)
+        falso = mensageiro._ler(pacote_eva)
+    except OSError:
+        raise FixtureFalhou(f"pacotes de {VITIMA} e {ATACANTE} precisam estar publicados") from None
+    senha = _senha_vitima(REMETENTE)
+    try:
+        mensageiro._gravar(alvo, falso, 0o644)             # Eva troca pacotes/bruno pelo pacote dela
+        pasta, chaves, sessao = mensageiro._sessao(REMETENTE, senha)
+        estado = mensageiro.carregar_estado(pasta, REMETENTE, senha)
+        raiz = mensageiro._ler(os.path.join(pasta, "confianca", "raiz.pem"))
+        inter = mensageiro._ler(os.path.join(pasta, "confianca", "intermediaria.pem"))
+        try:
+            r = mensageiro.enviar_mensagem(sessao, REMETENTE, VITIMA, _isca(), chaves, estado, raiz, inter, _agora())
+        except mensageiro.ErroEnvio as e:
+            causa = e.causa
+        else:
+            limpeza.criado(_caminho_item(VITIMA, r["resposta"]["armazenamento_id"]))
+            causa = "enviado"
+    finally:
+        mensageiro._gravar(alvo, original, 0o644)          # restaura o pacote original de Bruno
+    if mensageiro._ler(alvo) != original:
+        return falhou(f"o pacote original de {VITIMA} NÃO foi restaurado")
+    if causa == "chave_alterada":
+        return bloqueado(f"o cliente de Alice alertou chave alterada e interrompeu o envio (sem "
+                         f"--aceitar-chave-nova): a impressão SHA-256 fixada de {VITIMA} não confere; "
+                         f"pacote original restaurado")
+    return falhou(f"o envio de Alice terminou em '{causa}' (esperado alerta de chave alterada)")
+
+
+def ataque_ler_servidor() -> Resultado:
+    return _executar_mensagem(_cenario_ler_servidor)
+
+
+def ataque_adulterar() -> Resultado:
+    return _executar_mensagem(_cenario_adulterar)
+
+
+def ataque_redirecionar() -> Resultado:
+    return _executar_mensagem(_cenario_redirecionar)
+
+
+def ataque_repetir() -> Resultado:
+    return _executar_mensagem(_cenario_repetir)
+
+
+def ataque_falsificar() -> Resultado:
+    return _executar_mensagem(_cenario_falsificar)
+
+
+def ataque_trocar_chave() -> Resultado:
+    return _executar_mensagem(_cenario_trocar_chave)
+
+
 # --- dispatcher ---------------------------------------------------------------------------
 
 EXECUTORES = {
     "sem-certificado": ataque_sem_certificado,
     "ac-falsa": ataque_ac_falsa,
     "publicar-como-bruno": ataque_publicar_como_bruno,
+    "ler-servidor": ataque_ler_servidor,
+    "adulterar": ataque_adulterar,
+    "redirecionar": ataque_redirecionar,
+    "repetir": ataque_repetir,
+    "falsificar": ataque_falsificar,
+    "trocar-chave": ataque_trocar_chave,
     "revogado": ataque_revogado,
 }
 
@@ -320,8 +691,11 @@ def executar(cenario: str) -> int:
         return 2
     try:
         r = fn()
-    except (mensageiro.ErroCli, cripto.ErroAbertura):
-        raise  # erro de uso (senha, certificado ausente): o main mostra "erro: ..."
+    except (mensageiro.ErroCli, cripto.ErroAbertura) as e:
+        # erro de uso (senha, certificado ausente). Mostrado aqui: rodando `python mensageiro.py`, o
+        # main é `__main__` e o ErroCli deste módulo é outra classe, que ele não reconheceria.
+        print(f"erro: {e}", file=sys.stderr)
+        return 1
     except Exception as e:  # sem traceback; nunca vira BLOQUEADO
         r = falhou(f"erro inesperado ao montar o ataque ({type(e).__name__})")
     print(linha(cenario, r))
