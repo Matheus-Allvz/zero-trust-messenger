@@ -151,3 +151,74 @@ AC_006_1_proxy_repassa_veredito_dn_e_serial_e_nao_aceita_cabecalhos_forjados() {
     s="$(_prx 'mk alice; req "$d/alice.crt" "$d/alice.key" "PUT /pacotes/bruno HTTP/1.1\r\nHost: mensageiro.lab\r\nX-Cliente-CN: bruno\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"')"
     echo "$s" | grep -q "id_diferente_do_cn" || { echo "o CN forjado (bruno) não deveria valer; resposta: $s"; return 1; }
 }
+
+# ---------------------------------------------------------------------------------------------
+# Primeira subida (correção da corrida: chave do servidor diferente do fullchain no proxy).
+
+# Hash da chave pública do certificado que o proxy está servindo agora (vazio se não responde).
+_pub_servida() {
+    _prx 'printf "" | openssl s_client -connect mensageiro.lab:8443 -servername mensageiro.lab -CAfile /pki/raiz.pem 2>/dev/null | openssl x509 -noout -pubkey 2>/dev/null | sha256sum | cut -c1-16' | tail -1 | tr -d '\r '
+}
+# Hash da chave pública da chave privada do proxy (dentro do contêiner dele).
+_pub_da_chave() {
+    MSYS_NO_PATHCONV=1 docker compose exec -T proxy sh -c 'openssl pkey -in /proxy/dados/servidor.key -passin env:SENHA_CHAVE_SERVIDOR -pubout 2>/dev/null | sha256sum | cut -c1-16' | tr -d '\r '
+}
+# Número de série do certificado que o proxy está servindo.
+_serial_servido() {
+    _prx 'printf "" | openssl s_client -connect mensageiro.lab:8443 -servername mensageiro.lab -CAfile /pki/raiz.pem 2>/dev/null | openssl x509 -noout -serial 2>/dev/null' | tail -1 | tr -d '\r '
+}
+# Espera o proxy servir TLS (até 40 s).
+_espera_tls() {
+    local i
+    for i in $(seq 1 20); do
+        [ -n "$(_serial_servido)" ] && return 0
+        sleep 2
+    done
+    return 1
+}
+
+AC_015_1_proxy_descarta_fullchain_de_outra_chave_e_pede_nova_emissao() {
+    _proxy_pronto || return 1
+    local pub_chave pub_csr log_proxy
+    # Planta um fullchain que NÃO é da chave do proxy (certificado autoassinado de outra chave) e reinicia.
+    MSYS_NO_PATHCONV=1 docker compose exec -T proxy sh -c '
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout /tmp/outra.k -out /tmp/outra.crt -subj "/CN=mensageiro.lab" -days 2 2>/dev/null
+        cp /tmp/outra.crt /proxy/dados/fullchain.pem; rm -f /tmp/outra.k /tmp/outra.crt' || { echo "não consegui plantar o fullchain de teste"; return 1; }
+    docker compose restart proxy >/dev/null 2>&1 || { echo "falha ao reiniciar o proxy"; return 1; }
+    sleep 6
+    docker compose ps --format '{{.Service}} {{.State}}' | grep -q "^proxy running" || { echo "o proxy não ficou em execução com o fullchain trocado (devia esperar, não sair)"; return 1; }
+    if MSYS_NO_PATHCONV=1 docker compose exec -T proxy test -s /proxy/dados/fullchain.pem 2>/dev/null; then
+        echo "o proxy manteve um fullchain de outra chave"; return 1
+    fi
+    [ -z "$(_serial_servido)" ] || { echo "o nginx subiu com um fullchain de outra chave"; return 1; }
+    log_proxy="$(docker compose logs proxy 2>&1 | tail -15)"
+    echo "$log_proxy" | grep -q "não corresponde à chave" || { echo "o proxy não avisou que descartou o fullchain: $(echo "$log_proxy" | tail -3)"; return 1; }
+    # O CSR que ficou no volume é o da chave atual (pronto para nova emissão).
+    pub_chave="$(_pub_da_chave)"
+    pub_csr="$(MSYS_NO_PATHCONV=1 docker compose exec -T proxy sh -c 'openssl req -in /proxy/dados/servidor.csr -noout -pubkey | sha256sum | cut -c1-16' | tr -d '\r ')"
+    [ -n "$pub_chave" ] && [ "$pub_chave" = "$pub_csr" ] || { echo "o CSR do volume não é da chave atual do proxy"; return 1; }
+    # Nova emissão: o nginx sobe, servindo um certificado da chave do proxy.
+    ESPERA_CSR=20 scripts/emitir_servidor.sh >/dev/null 2>&1 || { echo "scripts/emitir_servidor.sh falhou depois do descarte"; return 1; }
+    _espera_tls || { echo "o proxy não subiu depois da nova emissão"; return 1; }
+    [ "$(_pub_servida)" = "$pub_chave" ] || { echo "o certificado servido não é da chave do proxy"; return 1; }
+}
+
+AC_015_1_primeira_subida_do_proxy_serve_tls_com_o_certificado_novo() {
+    _proxy_pronto || return 1
+    local antes depois pub_chave i
+    antes="$(_serial_servido)"
+    # Primeira subida de verdade do proxy: contêiner removido, volume dele esvaziado, subindo de novo ao
+    # mesmo tempo em que a orquestração da PKI roda (a janela em que a corrida acontecia).
+    docker compose rm -sf proxy >/dev/null 2>&1 || { echo "não consegui remover o proxy"; return 1; }
+    MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps --entrypoint sh proxy -c 'find /proxy/dados -mindepth 1 -delete' >/dev/null 2>&1 \
+        || { echo "não consegui esvaziar o volume do proxy"; return 1; }
+    docker compose up -d proxy >/dev/null 2>&1 || { echo "o proxy não subiu"; return 1; }
+    scripts/inicializar_pki.sh >/dev/null 2>&1 || { echo "scripts/inicializar_pki.sh falhou na primeira subida"; return 1; }
+    _espera_tls || { echo "o proxy não serve TLS depois da primeira subida: $(docker compose logs proxy 2>&1 | tail -3)"; return 1; }
+    depois="$(_serial_servido)"
+    pub_chave="$(_pub_da_chave)"
+    [ -n "$depois" ] && [ "$depois" != "$antes" ] || { echo "o certificado servido não é novo (antes=$antes depois=$depois)"; return 1; }
+    [ "$(_pub_servida)" = "$pub_chave" ] || { echo "o certificado servido não é da chave do proxy (key mismatch)"; return 1; }
+    docker compose logs proxy 2>&1 | grep -qi "mismatch" && { echo "o log do proxy tem 'mismatch'"; return 1; }
+    return 0
+}
