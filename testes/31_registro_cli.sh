@@ -1,34 +1,44 @@
 #!/usr/bin/env bash
 # Grupo "Registro" (Etapa 4, T-014): alice, bruno e eva registrados por scripts/registrar_usuario.sh.
 # Carregado por testar.sh depois de 30_registro.sh (usa _cli e _e2e_proxy_pronto de lá).
-# O registro roda uma vez por execução do testar.sh (marcador no contêiner com o PID do testador).
-# Senha de teste fixa e sem valor secreto; as pastas dos usuários no volume são apagadas antes de registrar.
+# As senhas são as SENHA_ALICE, SENHA_BRUNO e SENHA_EVA geradas por scripts/gerar_env.sh (ADR-014):
+# lidas do arquivo de variáveis só quando preciso, nunca impressas e nunca fixas no repositório.
+# O registro roda uma vez por execução do testar.sh (marcador no contêiner com o PID do testador);
+# as pastas dos usuários no volume são apagadas antes de registrar.
 GRUPO_ARQUIVO="Registro"
 
-_REG_SENHA="senha-de-teste-registro"
 _REG_USUARIOS="alice bruno eva"
 
+# Senha do usuário <id> (SENHA_<ID> do arquivo de variáveis); vazia se não existir.
+_senha_reg() {
+    local nome="SENHA_$(printf '%s' "$1" | tr 'a-z' 'A-Z')"
+    [ -f "$RAIZ/.env" ] || return 0
+    grep -E "^${nome}=" "$RAIZ/.env" | tail -1 | cut -d= -f2- | tr -d '\r'
+}
+
 _garantir_registro() {
-    local marca="/tmp/.registro-$$" u saida
+    local marca="/tmp/.registro-$$" u saida senha
     _e2e_proxy_pronto
     _cli test -f "$marca" && return 0
     for u in $_REG_USUARIOS; do
+        senha="$(_senha_reg "$u")"
+        [ -n "$senha" ] || { echo "SENHA_$(printf '%s' "$u" | tr 'a-z' 'A-Z') ausente: gere o arquivo de variáveis com scripts/gerar_env.sh"; return 1; }
         _cli sh -c "rm -rf /dados/$u/* /dados/$u/.[!.]*" >/dev/null 2>&1
-        if ! saida="$(MENSAGEIRO_SENHA="$_REG_SENHA" scripts/registrar_usuario.sh "$u" 2>&1)"; then
+        if ! saida="$(MENSAGEIRO_SENHA="$senha" scripts/registrar_usuario.sh "$u" 2>&1)"; then
             echo "registro de $u falhou:"; printf '%s\n' "$saida"; return 1
         fi
     done
     _cli touch "$marca"
 }
 
-# Executa um script Python (stdin) no cliente com a senha de teste em E2E_SENHA.
-_py_registro() { _cli env "E2E_SENHA=$_REG_SENHA" python -I -; }
+# Executa um script Python (stdin) no cliente com a senha do usuário <id> em E2E_SENHA.
+_py_registro() { _cli env "E2E_SENHA=$(_senha_reg "$1")" python -I -; }
 
 AC_007_1_registrar_gera_p256_ed25519_e_x25519() {
     _garantir_registro || return 1
     local u saida
     for u in $_REG_USUARIOS; do
-        saida="$(_py_registro <<PY 2>&1
+        saida="$(_py_registro "$u" <<PY 2>&1
 import os, sys
 sys.path.insert(0, "/app")
 import cripto
@@ -47,7 +57,7 @@ AC_007_2_tres_chaves_privadas_em_um_unico_arquivo() {
     _garantir_registro || return 1
     local u saida
     for u in $_REG_USUARIOS; do
-        saida="$(_py_registro <<PY 2>&1
+        saida="$(_py_registro "$u" <<PY 2>&1
 import os, sys
 sys.path.insert(0, "/app")
 import cripto
@@ -68,7 +78,7 @@ AC_007_7_arquivo_de_chaves_sem_trecho_legivel() {
     _garantir_registro || return 1
     local u saida
     for u in $_REG_USUARIOS; do
-        saida="$(_py_registro <<PY 2>&1
+        saida="$(_py_registro "$u" <<PY 2>&1
 bruto = open("/dados/$u/chaves.enc", "rb").read()
 for t in (b"PRIVATE", b"BEGIN", b"p256", b"ed25519", b"x25519", b"$u", b'{"', b"MII", b"MC4C"):
     assert t not in bruto, t
@@ -83,7 +93,7 @@ AC_003_8_par_do_certificado_nasce_no_cliente_e_so_o_csr_vai_a_ac() {
     _garantir_registro || return 1
     local u saida
     for u in $_REG_USUARIOS; do
-        saida="$(_py_registro <<PY 2>&1
+        saida="$(_py_registro "$u" <<PY 2>&1
 import os, sys
 sys.path.insert(0, "/app")
 import cripto
@@ -113,7 +123,7 @@ AC_018_7_nenhuma_chave_privada_de_usuario_sai_do_cliente() {
     local u needles serv nome achados
     for u in $_REG_USUARIOS; do
         # as três privadas em Base64 (PKCS#8 DER), entregues às buscas só por stdin
-        needles="$(_py_registro <<PY
+        needles="$(_py_registro "$u" <<PY
 import os, sys
 sys.path.insert(0, "/app")
 import cripto

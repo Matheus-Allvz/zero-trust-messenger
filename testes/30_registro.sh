@@ -7,7 +7,7 @@
 GRUPO_ARQUIVO="Registro"
 
 _E2E_DIR=/tmp/e2e-sessao
-_E2E_SENHA="senha-de-teste-e2e"
+_E2E_SENHA=""   # aleatória a cada teste (_e2e_prepara); nenhuma senha fixa no repositório (ADR-014)
 
 _cli() { MSYS_NO_PATHCONV=1 docker compose exec -T -e "E2E_DIR=$_E2E_DIR" -e "E2E_SENHA=$_E2E_SENHA" cliente "$@"; }
 _cli_py() { _cli python -I - ; }   # script Python lido do stdin
@@ -15,6 +15,8 @@ _cli_py() { _cli python -I - ; }   # script Python lido do stdin
 # Cria o usuário de teste "alice" no cliente: chaves.enc cifrado, CSR levado à AC, certificado instalado,
 # confianca/ com a raiz e a intermediária. Imprime só erros.
 _e2e_prepara() {
+    _E2E_SENHA="$(openssl rand -hex 16)"
+    [ -n "$_E2E_SENHA" ] || { echo "openssl rand não gerou a senha de teste"; return 1; }
     _cli rm -rf "$_E2E_DIR" >/dev/null 2>&1
     local csr
     csr="$(_cli env PYTHONPATH=/app python -I - <<'PY'

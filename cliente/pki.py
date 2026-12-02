@@ -16,7 +16,7 @@ from cripto import exportar_p256_cifrada  # noqa: F401  (contrato do TDD §4.7)
 
 ORGANIZACAO = "Rede Cerrado Saude"
 PAIS = "BR"
-_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")  # ADR-009
+_ID_RE = re.compile(r"[a-z][a-z0-9_-]{1,31}")  # ADR-009
 _PEM_CRL = re.compile(
     rb"-----BEGIN X509 CRL-----.*?-----END X509 CRL-----", re.DOTALL
 )
@@ -47,7 +47,7 @@ def criar_csr(chave_p256, id_usuario: str) -> bytes:
         chave_p256.curve, ec.SECP256R1
     ):
         raise ValueError("a chave do CSR deve ser P-256")
-    if not _ID_RE.match(id_usuario):
+    if not _ID_RE.fullmatch(id_usuario):
         raise ValueError("id de usuário inválido")
     nome = x509.Name(
         [
