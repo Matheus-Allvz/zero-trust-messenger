@@ -10,7 +10,7 @@ horários e ids mudam a cada execução.
 > **O que não aparece no vídeo não conta como entregue.** A avaliação considera o vídeo e o código. Cada bloco
 > abaixo precisa estar na gravação, na ordem, com o comando rodando de verdade.
 
-**Link do vídeo (a pessoa preenche):** `______________________________________`
+**Link do vídeo:** https://youtu.be/6-C5wKQIXT0 (YouTube, não listado)
 
 **Onde publicar** (com permissão de visualização para quem tiver o link): YouTube como **não listado**, Google
 Drive ou OneDrive. Confira abrindo o link numa janela anônima antes de entregar (AC-016.14, AC-017.7).

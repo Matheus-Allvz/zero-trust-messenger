@@ -296,7 +296,7 @@ sed -n '/^def abrir_envelope/,$p' cliente/cripto.py
 
 Ao terminar: pare a gravação.
 Publique o vídeo no YouTube como **não listado**, no Google Drive ou no OneDrive, com permissão de visualização para quem tiver o link.
-Cole o link aqui: `______________________________`
+Link do vídeo: https://youtu.be/6-C5wKQIXT0
 
 ## Se der erro
 
