@@ -207,11 +207,11 @@ Cada linha confere se o bloco tem comando próprio, executável e ensaiado. A gr
 
 | # | Regra | Evidência / motivo | Status |
 |---|---|---|---|
-| V11 | Os comandos são executados de fato, sem montar trechos de execuções diferentes | ensaio e validação executaram os 10 blocos numa sequência única cada um; a regra vale para a gravação, que ainda não foi feita | PENDENTE — a pessoa grava; o guia manda recomeçar do estado limpo se algo falhar |
-| V12 | Duração entre 10 e 15 min | o guia estima ≈ 14 min; só o bloco 9 foi medido (471 s, cortável na edição) | PENDENTE — a pessoa mede na gravação |
-| V13 | Captura de tela com narração, sem precisar aparecer na câmera; terminal em fonte legível | roteiro e narração por bloco no guia | PENDENTE — a pessoa grava |
+| V11 | Os comandos são executados de fato, sem montar trechos de execuções diferentes | vídeo https://youtu.be/6-C5wKQIXT0: uma única gravação contínua feita pela pessoa, sem trechos de execuções diferentes; a única edição foi a velocidade (ver V12) | OK |
+| V12 | Duração entre 10 e 15 min | vídeo https://youtu.be/6-C5wKQIXT0: 10 min 14 s (613,6 s). A gravação original tinha 8 min 11 s e foi publicada com a velocidade reduzida para 0,80x (áudio sem mudança de tom), sem cortes nem montagem | OK |
+| V13 | Captura de tela com narração, sem precisar aparecer na câmera; terminal em fonte legível | vídeo https://youtu.be/6-C5wKQIXT0: captura de tela com narração, gravação feita pela pessoa | OK |
 | V14 | Matrícula dita no vídeo e não escrita em arquivo versionado | `docs/guia-video.md` só diz "dizer a matrícula"; varredura do repositório e do histórico sem a matrícula (`docs/validacao-clone-limpo.md`) | OK |
-| V15 | Pontos do roteiro ainda não verificados (tempo do `up --build` sem cache; comandos no PowerShell; senha digitada com teclado; matrícula real no `.env`) | listados em `docs/validacao-clone-limpo.md` (G2, G3, G5, G6) | PENDENTE — a pessoa confere ao ensaiar |
+| V15 | Pontos do roteiro ainda não verificados (tempo do `up --build` sem cache; comandos no PowerShell; senha digitada com teclado; matrícula real no `.env`) | listados em `docs/validacao-clone-limpo.md` (G2, G3, G5, G6); conferidos na gravação feita pela pessoa | OK — gravação feita pela pessoa |
 | V16 | Bloco 4 do guia reproduz o que foi executado | C-026: o `b4_ac.sh` do guia ganhou os filtros (`grep`) e foi executado numa pilha própria; a saída ficou em cerca de 20 linhas e mostra TLSv1.3, cadeia de 3 níveis com `Verification: OK`, HTTP 400 sem certificado, recusa do TLS 1.2 e HTTP 200 com certificado | OK |
 
 ## Entregáveis (§16)
@@ -222,7 +222,7 @@ Cada linha confere se o bloco tem comando próprio, executável e ensaiado. A gr
 | D2 | `README.md` com instruções para subir e testar | seções "Como subir", "Como usar" e "Como testar" do `README.md`; comandos conferidos na validação | OK |
 | D3 | `README.md` com as 4 justificativas da Etapa 5 | E5.12 | OK |
 | D4 | `README.md` com a limitação de metadados | A11 | OK |
-| D5 | Vídeo (YouTube não listado, Drive ou OneDrive, com permissão de visualização) e o link | o vídeo ainda não foi gravado nem publicado | PENDENTE — a pessoa publica e informa o link |
+| D5 | Vídeo (YouTube não listado, Drive ou OneDrive, com permissão de visualização) e o link | https://youtu.be/6-C5wKQIXT0, publicado no YouTube como não listado; link também no `README.md`, no `docs/guia-video.md` e no `docs/roteiro-simples.md` | OK |
 
 ## Regras gerais (§17)
 
@@ -232,19 +232,19 @@ Cada linha confere se o bloco tem comando próprio, executável e ensaiado. A gr
 | G2 | Recomenda-se `pytest` para as funções de `cripto.py` | E8.7 (222 testes) | OK |
 | G4 | Esta matriz coincide com o PDF nas tabelas das p. 2–3, 15–16 e 18 (os itens vêm de `docs/visao-geral.md`, que as reconstruiu a partir do texto extraído) | `docs/visao-geral.md` | OK — conferido pela pessoa em 2026-12-01 |
 | G4a | Idem, para a tabela da p. 12 | `docs/visao-geral.md` | PENDENTE — a pessoa confere a p. 12 visualmente contra o PDF |
-| G3 | O que não aparece no vídeo não conta como entregue | `docs/guia-video.md` cobre os 10 blocos, cada um com o comando que o mostra; depende da gravação (V11 a V13 e D5) | PENDENTE — a pessoa grava e confere o checklist final do guia |
+| G3 | O que não aparece no vídeo não conta como entregue | `docs/guia-video.md` cobre os 10 blocos, cada um com o comando que o mostra; vídeo gravado e publicado em https://youtu.be/6-C5wKQIXT0 (V11 a V13 e D5) | OK |
 
 ## Resumo
 
 | Status | Itens |
 |---|---|
-| OK | 127 |
-| PENDENTE | 7 (V11, V12, V13, V15, D5, G3 e G4a) |
+| OK | 133 |
+| PENDENTE | 1 (G4a) |
 | Total de itens | 134 |
 | FALHOU | 0 |
 
-Os itens `PENDENTE` dependem da gravação e da publicação do vídeo, de conferências que só a pessoa pode fazer (p. 12 do PDF,
-PowerShell, matrícula real, digitação da senha). Nenhum item `FALHOU`.
+Vídeo gravado e publicado em https://youtu.be/6-C5wKQIXT0 (C-043). O único item `PENDENTE` é a conferência visual da
+tabela da p. 12 do PDF, que só a pessoa pode fazer. Nenhum item `FALHOU`.
 
 ## Ressalvas (fora da matriz)
 

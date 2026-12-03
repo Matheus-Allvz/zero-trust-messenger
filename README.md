@@ -11,6 +11,11 @@ independentes protegem o tráfego:
 - **transporte** (TLS 1.3 + mTLS, do cliente até o proxy): controla quem entra;
 - **mensagem** (X25519 + HKDF + AES-GCM + Ed25519): protege o conteúdo mesmo com o servidor comprometido.
 
+## Vídeo de demonstração
+
+Gravação dos 10 blocos do roteiro (subida, AC, HTTPS/mTLS, registro, mensagens, ataques, revogação, testes e
+código), com os comandos executados de fato: https://youtu.be/6-C5wKQIXT0 (YouTube, não listado).
+
 ## Serviços
 
 | Serviço | Papel |
